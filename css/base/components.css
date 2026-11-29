@@ -46,7 +46,11 @@
     pointer-events: none !important;
 }
 
-/* 云仓库迁移锁住页面，但保留取消键；业务层仍单独拦截后台写入。 */
+/* 云仓库迁移弹窗留在所属页面内：忙锁限制表单输入，正文仍可滚动；按钮由业务层切换禁用状态。 */
+#github-repos-screen.ui-busy #cloud-repo-migration-modal .form-control {
+    pointer-events: none !important;
+}
+
 #github-repos-screen.ui-busy #gh-migrate-cancel {
     pointer-events: auto !important;
 }
@@ -229,6 +233,40 @@
     color: var(--primary-color);
 }
 
+/* 识图设置、侧栏语音消息和仓库迁移共用短窗口布局：总高度含内边距，只让正文滚动。
+   限制同时参考所属容器和动态视口，兼顾手机安全区与小窗口；不改其他弹窗。 */
+#vision-api-modal .modal-window,
+#app-global-dialog.chat-sidebar-voice-dialog .modal-window,
+#cloud-repo-migration-modal .modal-window {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    max-height: min(calc(100% - 32px), calc(100dvh - var(--safe-top, 0px) - var(--safe-bottom, 0px) - 32px));
+    overflow: hidden;
+}
+
+#vision-api-form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+#vision-api-modal .modal-scroll-content,
+#app-global-dialog.chat-sidebar-voice-dialog #global-dialog-input-container,
+#cloud-repo-migration-modal .modal-scroll-content {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+}
+
+#vision-api-modal h3,
+#cloud-repo-migration-modal h3,
+#vision-api-modal .btn-group,
+#cloud-repo-migration-modal .btn-group {
+    flex-shrink: 0;
+}
+
 #app-global-dialog {
     z-index: 9999;
 }
@@ -255,6 +293,21 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
+}
+
+/* 侧栏语音的正文都在输入容器里；只收缩这一块，标题和按钮沿用固定布局。
+   去掉外层及提示行叠加的表单留白，保留与识图提示一致的下边距。 */
+#app-global-dialog.chat-sidebar-voice-dialog #global-dialog-content {
+    display: none;
+}
+
+#app-global-dialog.chat-sidebar-voice-dialog #global-dialog-input-container {
+    flex: 0 1 auto;
+    margin-bottom: 0;
+}
+
+#app-global-dialog.chat-sidebar-voice-dialog .appui-note-row {
+    margin-bottom: 0;
 }
 
 /* 仅在真正溢出时才显示分隔线，短文案保持原样 */

@@ -81,7 +81,9 @@
   height: 52px;
 }
 
-.group-info-member-item .group-info-member-nick {
+/* 保持窄网格中的截断；群昵称和真名不同时，真名单独列在下一行。 */
+.group-info-member-item .group-info-member-nick,
+.group-info-member-item .group-info-member-realname {
   font-size: 11px;
   color: #555;
   text-align: center;

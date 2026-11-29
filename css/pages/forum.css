@@ -1058,10 +1058,9 @@ body.forum-multi-select-on .forum-post-card {
 
 /* 底部操作条：位置/高度照抄 .bottom-tab-bar，盖在它上面一层。
    ★ z-index 必须**和 .bottom-tab-bar 一样是 100**，不能图省事写 101：
-     全站 .modal-overlay 也是 100，靠「弹窗在 DOM 里排得更靠后」赢下平局
-     （61 个弹窗全部声明在导航栏之后）。写 101 就越过了这条线，
-     任何在多选态下弹出的弹窗都会被这条操作条盖住半截 —— 分享帖子那个
-     就这么中过招。盖住导航栏靠的是同一条规则：本元素紧跟在 </nav> 后面。
+     转发用的分享弹窗沿用 .modal-overlay 的 100，靠它在 DOM 里排在操作条之后赢下平局。
+     操作条以前写 101，分享框就被盖住了半截。其他页面里的弹窗不需要跟论坛操作条比顺序。
+     操作条盖住导航栏靠的也是同一条规则：本元素紧跟在 </nav> 后面。
    !important 只用在下面那条「藏掉导航栏」上：switchScreen 往导航栏写的是 inline style。 */
 .forum-multi-action-bar {
     position: absolute;

@@ -388,8 +388,10 @@
      margin-top: 0;
 }
 
+/* 侧栏语音说明和识图说明共用一套灰底提示样式，避免两处越改越不一致。 */
 #pa-mode-hints,
-#vision-api-hint {
+#vision-api-hint,
+#app-global-dialog.chat-sidebar-voice-dialog .appui-note {
     font-size: 12px;
     color: #888; 
     margin-bottom: 10px; 
@@ -399,7 +401,11 @@
     border-radius: 6px;
 }
 
-/* --- Group Chat Specific Styles --- */
+#app-global-dialog.chat-sidebar-voice-dialog .appui-note {
+    word-break: normal;
+}
+
+/* --- 群聊专用样式 --- */
 #member-selection-list {
     list-style: none;
     padding: 0;
@@ -933,25 +939,70 @@
     color: #fff;
 }
 
-/* 「AI 补全」：尺寸和类别快捷标签一致，但配色反过来（强调色虚线描边 + 透明底）。
-   故意不长成一个样 —— 类别标签只是往输入框填个词，这个会掏钱调接口。 */
-.share-ai-btn {
+/* 补全入口与 API 选择并排，窄屏时整组换行，避免挤出弹窗。 */
+.share-ai-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    min-width: 0;
+}
+
+/* 「帮我补全」默认就是强调色底 + 白字，不依赖手机点按后残留的 hover 状态。 */
+.share-ai-btn,
+.share-api-picker {
     flex: 0 0 auto;
     padding: 3px 10px;
     font-size: 12px;
-    color: var(--accent-color);
-    background: transparent;
-    border: 1px dashed var(--accent-color);
+    border: 1px solid var(--accent-color);
     border-radius: 12px;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.share-ai-btn {
+    color: #fff;
+    background: var(--accent-color);
+    transition: opacity 0.15s ease;
 }
 
 .share-ai-btn:hover:not(:disabled),
 .share-ai-btn:active:not(:disabled) {
-    background: var(--accent-color);
-    color: #fff;
+    opacity: 0.85;
+}
+
+/* API 选择直接显示当前预设名，白底 + 强调色虚线描边；透明 select 保留原生选择交互。 */
+.share-api-picker {
+    position: relative;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    color: var(--accent-color);
+    background: #fff;
+    border-style: dashed;
+}
+
+/* 自定义 API 名可能很长，只缩略展示文案，完整名称仍可在选择列表和悬停提示中查看。 */
+#share-ai-api-label {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#send-share-modal #share-ai-api-preset {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.share-api-picker:focus-within {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 2px;
 }
 
 /* 补全中：置灰 + 不可点。文案由 JS 换成「补全中…」 */

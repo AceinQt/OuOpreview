@@ -1,12 +1,10 @@
 /* ============================================================
-   GitHub 仓库设置页
+   云端仓库设置页及迁移弹窗
    ============================================================
    版式跟 notification-settings-screen 保持一致：灰底 + settings-group-title
    + settings-card + settings-item，那套类都在 settings_screen.css 里，
-   这里只补这个页面独有的两样东西：
-     · .gh-inline-row  —— 输入框旁边还要挂按钮的那两行
-     · .gh-test-result —— 测试连接的结果块
-   说明文字一律不上页面，收在小标题和 header 的问号里（见 js/settings/github_repos.js）。 */
+   这里只补页面独有的输入框并排、测试结果和底部操作，以及迁移弹窗的按钮与状态块。
+   页面说明收在小标题和顶部问号里；迁移说明与进度放在弹窗中（见 js/settings/github_repos.js）。 */
 #github-repos-screen {
     background-color: var(--gray-color);  /* 与存储页面一致的浅灰色背景 */
 }
@@ -57,10 +55,40 @@
     flex: 1;
 }
 
-/* 保存按钮：.bottom-actions 自带 25px 左右内边距，叠上 content 的 15px 会比卡片窄一截，
-   这里把横向那份清掉，让按钮和上面的卡片对齐 */
+/* 底部迁移与保存按 1:3 分配宽度，统一高度，并清掉重复的横向内边距。 */
 #github-repos-screen .bottom-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+    gap: 10px;
     padding: 15px 0 25px;
+}
+
+#github-repos-screen .bottom-actions .btn {
+    min-width: 0;
+}
+
+/* 迁移操作只显示「盘点并迁移 / 关闭」或「盘点并迁移 / 取消迁移」，不挤三颗按钮。 */
+#cloud-repo-migration-modal .gh-migrate-actions .btn {
+    flex: 1;
+    min-width: 0;
+    padding: 12px 8px;
+}
+
+#cloud-repo-migration-modal #gh-migrate-cancel:disabled,
+#cloud-repo-migration-modal #gh-migrate-close:disabled {
+    display: none;
+}
+
+#gh-migrate-status {
+    margin: 0;
+    padding: 10px;
+    border-radius: 6px;
+    background: #f0f0f0;
+    color: #888;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 
 /* ── 测试连接结果 ──────────────────────────────────────────── */

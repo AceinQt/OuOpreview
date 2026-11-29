@@ -417,7 +417,7 @@
     border-radius: var(--border-radius);
 }
 
-/* --- 图片转文字：转化中的等待态 --- */
+/* --- 识图与生图的等待态：底图固定压暗一半，只有中央白字做呼吸动画 --- */
 .image-bubble.converting {
     position: relative;
     pointer-events: none;
@@ -427,8 +427,19 @@
     filter: brightness(0.5);
 }
 
+.pv-card-generation-mask {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.5);
+    pointer-events: none;
+}
+
 .image-bubble.converting::after {
     content: '转化中…';
+}
+
+.image-bubble.converting::after,
+.pv-card-generation-mask > span {
     position: absolute;
     inset: 0;
     display: flex;

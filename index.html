@@ -2425,7 +2425,7 @@
 </svg>
                 </div>
                 <div class="item-details">
-                    <span class="item-name">云端仓库（GitHub / VPS）</span>
+                    <span class="item-name">云端仓库</span>
                 </div>
                 <span id="github-repos-summary" class="item-value"></span>
                 <svg class="chevron-icon" style="margin-left:5px;" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ccc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
@@ -2806,6 +2806,15 @@
                         </label>
                     </div>
                     <p class="api-flex-hint" id="api-chat-flex-hint" hidden></p>
+
+                    <div class="form-group form-group-switch" id="api-chat-websearch-row" hidden>
+                        <label for="api-chat-websearch" title="只对聊天回复生效；总结、识图等其他调用不搜索。不支持联网的接口会忽略或报错，所以默认关闭。">联网搜索</label>
+                        <label class="switch">
+                            <input type="checkbox" id="api-chat-websearch">
+                            <span class="slider round"></span>
+                        </label>
+                    </div>
+                    <p class="api-flex-hint" id="api-chat-websearch-hint" hidden></p>
 
                     <div class="form-group form-group-switch">
                         <label for="api-chat-compat" title="不含图片的消息将以纯文本格式发送，解决部分中转站报错">兼容模式</label>
@@ -3347,7 +3356,7 @@
             </svg>
         </button>
         <div class="title-container">
-            <h1 class="title">云端仓库（GitHub / VPS）</h1>
+            <h1 class="title">云端仓库</h1>
         </div>
         <div class="action-btn-group">
             <!-- 整个页面的说明 -->
@@ -3446,7 +3455,10 @@
                     </div>
                     <label class="item-name" id="gh-repo-username-label" for="gh-repo-username">GitHub 用户名</label>
                 </div>
-                <input type="text" id="gh-repo-username" class="form-control settings-input-text" placeholder="你的 GitHub 用户名" autocomplete="off" autocapitalize="none" spellcheck="false">
+                <!-- WebDAV 的测试按钮放在用户名右侧，和 GitHub 的分支行共用并排样式。 -->
+                <div class="gh-inline-row" id="gh-repo-username-controls">
+                    <input type="text" id="gh-repo-username" class="form-control settings-input-text" placeholder="你的 GitHub 用户名" autocomplete="off" autocapitalize="none" spellcheck="false">
+                </div>
             </div>
 
             <div class="settings-item column-layout" id="gh-repo-repo-row">
@@ -3459,6 +3471,7 @@
                 <input type="text" id="gh-repo-repo" class="form-control settings-input-text" placeholder="例如：ouo-voice" autocomplete="off">
             </div>
 
+            <!-- 分支 + 测试连接：GitHub 下保持并排，WebDAV 下由脚本将同一颗按钮移到用户名右侧。 -->
             <div class="settings-item column-layout" id="gh-repo-branch-row">
                 <div class="item-header">
                     <div class="setting-icon-box">
@@ -3466,12 +3479,10 @@
                     </div>
                     <span class="item-name">分支</span>
                 </div>
-                <input type="text" id="gh-repo-branch" class="form-control settings-input-text" placeholder="main" autocomplete="off">
-            </div>
-
-            <!-- 测试按钮独立于 GitHub 分支字段，WebDAV 下也必须可见。 -->
-            <div class="settings-item">
-                <button type="button" class="btn-test" id="gh-test-btn">测试连接</button>
+                <div class="gh-inline-row" id="gh-repo-branch-controls">
+                    <input type="text" id="gh-repo-branch" class="form-control settings-input-text" placeholder="main" autocomplete="off">
+                    <button type="button" class="btn-test" id="gh-test-btn">测试连接</button>
+                </div>
             </div>
         </div>
 
@@ -3489,21 +3500,35 @@
 
         <div class="settings-card" id="gh-purpose-list"></div>
 
+        <!-- 迁移入口和保存按钮并排，宽度按 1:3 分配；迁移表单只在弹窗中显示。 -->
         <div class="bottom-actions">
+            <button type="button" class="btn btn-neutral action-btn-full" id="gh-migrate-btn">迁移</button>
             <button type="button" class="btn btn-primary action-btn-full" id="gh-save-btn">保存仓库配置</button>
         </div>
-
-        <div class="settings-group-title"><span>GitHub → VPS 迁移</span></div>
-        <div class="settings-card">
-            <div class="settings-item"><label for="gh-migrate-source">来源</label><select id="gh-migrate-source" style="min-width:0;max-width:75%"></select></div>
-            <div class="settings-item"><label for="gh-migrate-target">目标</label><select id="gh-migrate-target" style="min-width:0;max-width:75%"></select></div>
-            <div class="settings-item">
-                <button type="button" class="btn-test" id="gh-migrate-start" onclick="startCloudRepoMigration()">盘点并迁移</button>
-                <button type="button" class="btn-test" id="gh-migrate-cancel" onclick="CloudRepoMigration.cancel()" disabled>取消迁移</button>
-            </div>
-            <p id="gh-migrate-status" role="status" style="padding:12px 16px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px">先保存两个仓库。复制并读回校验后更新引用，保留 GitHub 原件；仅迁移本机仍引用的归档文件，并生成新的无密钥备份。</p>
-        </div>
     </main>
+
+    <!-- 弹窗留在仓库页内但不放进滚动内容区，避免随页面滚走；忙锁限制表单输入，取消迁移键单独放行。 -->
+    <div id="cloud-repo-migration-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="gh-migrate-title">
+        <div class="modal-window">
+            <h3 id="gh-migrate-title">GitHub → VPS 迁移</h3>
+            <div class="modal-scroll-content">
+                <div class="form-group">
+                    <label for="gh-migrate-source">来源</label>
+                    <select id="gh-migrate-source" class="form-control"></select>
+                </div>
+                <div class="form-group">
+                    <label for="gh-migrate-target">目标</label>
+                    <select id="gh-migrate-target" class="form-control"></select>
+                </div>
+                <p id="gh-migrate-status" role="status">先保存两个仓库。复制并读回校验后更新引用，保留 GitHub 原件；仅迁移本机仍引用的归档文件，并生成新的无密钥备份。</p>
+            </div>
+            <div class="btn-group gh-migrate-actions">
+                <button type="button" class="btn btn-primary" id="gh-migrate-start" onclick="startCloudRepoMigration()">盘点并迁移</button>
+                <button type="button" class="btn btn-neutral" id="gh-migrate-cancel" onclick="CloudRepoMigration.cancel()" disabled>取消迁移</button>
+                <button type="button" class="btn btn-neutral" id="gh-migrate-close">关闭</button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <!-- 存储分析页面 -->
@@ -3552,7 +3577,7 @@
                 <div>
                     <div class="cloud-title">云端同步</div>
                     <div class="cloud-desc" id="github-status-text">点击配置连接</div>
-                    <div class="cloud-meta" id="github-last-sync">从未备份</div>
+                    <div class="cloud-meta" id="github-last-sync">暂无备份记录</div>
                 </div>
             </div>
             <div class="cloud-actions">
@@ -7460,10 +7485,19 @@ a 链接 / ul ol li 列表 / code 代码"></textarea>
                         <div class="form-group">
                             <div class="share-label-row">
                                 <label for="share-body-input">内容</label>
-                                <!-- type="button" 不能省：在 form 里默认就是 submit，点一下直接把卡片发出去了。
-                                     文案由 chat_feature_share.js 填（补全时要改成"补全中…"，只留一处来源）。 -->
-                                <button type="button" id="share-ai-complete-btn" class="share-ai-btn"
-                                    title="按标题和类别，让 AI 补出内容"></button>
+                                <div class="share-ai-actions">
+                                    <!-- type="button" 不能省：在 form 里默认就是 submit，点一下直接把卡片发出去了。
+                                         文案由 chat_feature_share.js 填（补全时要改成"补全中…"，只留一处来源）。 -->
+                                    <button type="button" id="share-ai-complete-btn" class="share-ai-btn"
+                                        title="按标题和类别，让 AI 补出内容"></button>
+                                    <!-- 原生下拉框覆盖整个按钮区域：直接点开系统选择列表，交互与聊天室侧栏一致。 -->
+                                    <span class="share-api-picker">
+                                        <span id="share-ai-api-label" aria-hidden="true">同聊天api</span>
+                                        <select id="share-ai-api-preset" aria-label="补全api">
+                                            <option value="">同聊天api</option>
+                                        </select>
+                                    </span>
+                                </div>
                             </div>
                             <textarea id="share-body-input" placeholder="例如：腊味双拼煲仔饭 ¥38，30分钟送达" required
                                 rows="3"></textarea>
@@ -7616,28 +7650,31 @@ a 链接 / ul ol li 列表 / code 代码"></textarea>
     <div class="modal-window">
         <h3>识图 API</h3>
         <form id="vision-api-form">
-            <div class="form-group">
-                <label for="vision-api-preset-select">图片转文字描述所用的模型</label>
-                <select id="vision-api-preset-select" class="form-control">
-                    <option value="">同聊天API</option>
-                    <!-- 动态填充 -->
-                </select>
-            </div>
-            <!-- 超时秒数：min/max 必须和 chat_feature_basic.js 的
-                 VISION_TIMEOUT_MIN_SEC / VISION_TIMEOUT_MAX_SEC 一致（那边是真相源，
-                 保存时还会再 clamp 一次，这里的属性只是给手机键盘一个范围提示）。 -->
-            <div class="form-group">
-                <label for="vision-api-timeout-input">单张识图超时（秒）</label>
-                <input type="number" id="vision-api-timeout-input" class="form-control" min="10" max="600" step="10" placeholder="120">
-            </div>
-            <!-- 说明统一收在这一块灰底框里，两个表单项后面都别再挂 .input-hint ——
-                 那个类带 margin-top:-10px（给紧跟输入框的场景设计的），
-                 放在 form-group 里会直接压到输入框上。 -->
-            <div id="vision-api-hint">
-                选"同聊天API"则跟随每个聊天各自的 API 设置；一旦在此指定预设，所有聊天的图片转化都使用设置的api。<br>
-                请选择支持识图（视觉）的模型，否则转化会失败。<br>
-                超时默认 120 秒，网络差或图片大的时候老是提示"请求超时"就往上调；范围 10–600，留空按默认。<br>
-                所选 NewAPI / Gemini 文字预设开启 Flex 时，本次实际等待至少 600 秒，不改写这里保存的秒数。
+            <!-- 只滚动表单内容，短窗口中标题和操作按钮保持可见。 -->
+            <div class="modal-scroll-content">
+                <div class="form-group">
+                    <label for="vision-api-preset-select">图片转文字描述所用的模型</label>
+                    <select id="vision-api-preset-select" class="form-control">
+                        <option value="">同聊天API</option>
+                        <!-- 动态填充 -->
+                    </select>
+                </div>
+                <!-- 超时秒数：min/max 必须和 chat_feature_basic.js 的
+                     VISION_TIMEOUT_MIN_SEC / VISION_TIMEOUT_MAX_SEC 一致（那边是真相源，
+                     保存时还会再 clamp 一次，这里的属性只是给手机键盘一个范围提示）。 -->
+                <div class="form-group">
+                    <label for="vision-api-timeout-input">单张识图超时（秒）</label>
+                    <input type="number" id="vision-api-timeout-input" class="form-control" min="10" max="600" step="10" placeholder="120">
+                </div>
+                <!-- 说明统一收在这一块灰底框里，两个表单项后面都别再挂 .input-hint ——
+                     那个类带 margin-top:-10px（给紧跟输入框的场景设计的），
+                     放在 form-group 里会直接压到输入框上。 -->
+                <div id="vision-api-hint">
+                    选"同聊天API"则跟随每个聊天各自的 API 设置；一旦在此指定预设，所有聊天的图片转化都使用设置的api。<br>
+                    请选择支持识图（视觉）的模型，否则转化会失败。<br>
+                    超时默认 120 秒，网络差或图片大的时候老是提示"请求超时"就往上调；范围 10–600，留空按默认。<br>
+                    所选 NewAPI / Gemini 文字预设开启 Flex 时，本次实际等待至少 600 秒，不改写这里保存的秒数。
+                </div>
             </div>
             <div class="btn-group">
                 <button type="submit" class="btn btn-primary">保存设置</button>
@@ -7985,7 +8022,7 @@ a 链接 / ul ol li 列表 / code 代码"></textarea>
             </div>
         </div>
 
-        <!-- Group Member Edit Modal -->
+        <!-- 群成员资料编辑弹窗 -->
         <div id="edit-group-member-modal" class="modal-overlay">
             <div class="modal-window">
                 <h3 id="edit-group-member-title">修改群昵称</h3>
@@ -7997,14 +8034,15 @@ a 链接 / ul ol li 列表 / code 代码"></textarea>
                         <input type="file" id="edit-member-avatar-upload" accept="image/*" style="display:none;">
                     </div>
                     <div class="form-group">
-                        <label for="edit-member-group-nickname"></label>
+                        <label for="edit-member-group-nickname">群昵称</label>
                         <input type="text" id="edit-member-group-nickname" required>
                     </div>
-                    <div class="form-group" style="display:none;">
+                    <!-- 仅未绑定或角色已删除时，允许在群内编辑本地资料 -->
+                    <div class="form-group" hidden>
                         <label for="edit-member-real-name">姓名</label>
                         <input type="text" id="edit-member-real-name" required>
                     </div>
-                    <div class="form-group" style="display:none;">
+                    <div class="form-group" hidden>
                         <label for="edit-member-persona">人设</label>
                         <textarea id="edit-member-persona" placeholder="详细描述角色的性格、背景等。"></textarea>
                     </div>
