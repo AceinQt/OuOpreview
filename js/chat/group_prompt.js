@@ -60,38 +60,22 @@ function generateGroupSystemPrompt(group, retrievedContext = '', weatherText = '
 
     prompt += `2. **群聊成员列表**: 以下是你要扮演的所有角色信息：\n`;
 
-    // 遍历群成员
+    // 真名、人设随绑定角色更新，昵称属于本群；表情包仍只取绑定角色拥有的那份。
     group.members.forEach(member => {
-        // 尝试获取最新数据
-        let realName = member.realName;
-        let nickname = member.groupNickname;
-        let persona = member.persona;
-        let availableStickers = ""; // ✨新增：该角色专属的表情包
-
-        if (member.originalCharId) {
-            const originalChar = db.characters.find(c => c.id === member.originalCharId);
-            if (originalChar) {
-                realName = originalChar.realName;
-                nickname = originalChar.remarkName;
-                persona = originalChar.persona;
-                                if (originalChar.stickerIds && originalChar.stickerIds.length > 0) {
-                    availableStickers = originalChar.stickerIds
-                        .map(id => db.myStickers.find(s => s.id === id))
-                        .filter(Boolean)
-                        .map(s => s.name)
-                        .join('、');
-                }
-            }
-        }
-
+        const character = getGroupMemberCharacter(member);
+        const { realName, groupNickname, persona } = getGroupMemberProfile(member, character);
+        const availableStickers = (character?.stickerIds || [])
+            .map(id => db.myStickers?.find(s => s.id === id))
+            .filter(Boolean)
+            .map(s => s.name)
+            .join('、');
 
         prompt += `   - **角色: ${realName} (AI)**\n`;
-        prompt += `     - 群内昵称: ${nickname}\n`;
+        prompt += `     - 群内昵称: ${groupNickname}\n`;
         prompt += `     - 人设: ${persona || '无特定人设'}\n`;
-                // ✨如果这个角色有绑定的表情包，就单独告诉 AI
         if (availableStickers) {
             prompt += `     - 该成员拥有的表情包：${availableStickers}\n`;
-            }
+        }
     });
     
         // 3. 组合并注入

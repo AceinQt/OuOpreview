@@ -446,7 +446,7 @@ async function saveMessageEdit() {
         senderName = chat.realName || chat.name;
     } else {
         const sender = findGroupMemberById(chat, message.senderId);
-        senderName = sender ? sender.groupNickname : (chat.name || '未知成员');
+        senderName = sender?.realName || sender?.groupNickname || '未知成员';
     }
 
     let legacyTwinToSave = null;

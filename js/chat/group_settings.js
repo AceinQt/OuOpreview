@@ -22,7 +22,7 @@ const groupRecipientSelectionModal = document.getElementById('group-recipient-se
     groupRecipientSelectionTitle = document.getElementById('group-recipient-selection-title');
 const linkGroupWorldBookBtn = document.getElementById('link-group-world-book-btn');
 
-// --- GROUP CHAT FUNCTIONS ---
+// 群聊设置与成员管理
 function setupGroupChatSystem() {
     // 1. 打开创建群聊弹窗
     createGroupBtn.addEventListener('click', () => {
@@ -259,22 +259,25 @@ function setupGroupChatSystem() {
         e.preventDefault();
         const memberId = document.getElementById('editing-member-id').value;
         const group = db.groups.find(g => g.id === currentChatId);
-        const member = group.members.find(m => m.id === memberId);
+        const member = group?.members.find(m => m.id === memberId);
         if (member) {
+            const linkedChar = getGroupMemberCharacter(member);
             const oldNickname = member.groupNickname;
             const newNickname = document.getElementById('edit-member-group-nickname').value;
-            member.avatar = document.getElementById('edit-member-avatar-preview').src;
             member.groupNickname = newNickname;
-            member.realName = document.getElementById('edit-member-real-name').value;
-            member.persona = document.getElementById('edit-member-persona').value;
 
-            // 音色：关联了角色就写进角色库（播放时是按 originalCharId 回查角色的，
-            // 写在成员副本上读不到）；没关联才退回写在成员身上
+            // 绑定成员的三项资料直接读角色库，不把弹窗打开时的值写回任何一方。
+            // 若角色在弹窗打开后才被删，原本只读的表单也不能覆盖删除时留下的快照。
+            const realNameInput = document.getElementById('edit-member-real-name');
+            if (!linkedChar && !realNameInput.disabled) {
+                member.avatar = document.getElementById('edit-member-avatar-preview').getAttribute('src');
+                member.realName = realNameInput.value;
+                member.persona = document.getElementById('edit-member-persona').value;
+            }
+
+            // 音色是例外：主动改选才写，关联角色写角色库，否则只写本群成员。
             const voiceSel = document.getElementById('edit-member-voice-preset');
-            if (voiceSel && voiceSel.value) {
-                const linkedChar = member.originalCharId
-                    ? (db.characters || []).find(c => c.id === member.originalCharId)
-                    : null;
+            if (voiceSel?.value && voiceSel.value !== voiceSel.dataset.initialValue) {
                 if (linkedChar) {
                     linkedChar.voicePresetId = voiceSel.value;
                     await saveSingleChat(linkedChar.id, 'private');
@@ -284,10 +287,10 @@ function setupGroupChatSystem() {
             }
 
             if (oldNickname !== newNickname) {
-                // 只有真正改了昵称并发送通知时才触发时间跳过
-                await processTimePerception(group, currentChatId, 'group');
+                // 只有真正改了昵称并发送通知时才触发时间跳过，用当前真名署名。
+                await processTimePerception(group, group.id, 'group');
                 const myName = group.me.realName;
-                const messageContent = `[${myName}修改${member.realName}的群昵称为：${newNickname}]`;
+                const messageContent = `[${myName}修改${getGroupMemberProfile(member).realName}的群昵称为：${newNickname}]`;
                 const message = {
                     id: `msg_${Date.now()}`,
                     role: 'user',
@@ -297,15 +300,29 @@ function setupGroupChatSystem() {
                 };
                 group.history.push(message);
                 addMessageBubble(message, group.id, 'group');
-                await saveMessageToDB(message, currentChatId, 'group');
+                await saveMessageToDB(message, group.id, 'group');
                 showToast('成员昵称已变更');
             }
 
-            await saveSingleChat(currentChatId, 'group');
-            renderGroupMembersInSettings(group);
-            document.querySelectorAll(`.message-wrapper[data-sender-id="${member.id}"] .group-nickname`).forEach(el => {
-                el.textContent = member.groupNickname;
-            });
+            await saveSingleChat(group.id, 'group');
+            if (currentChatId === group.id && currentChatType === 'group') {
+                renderGroupMembersInSettings(group);
+                // 只更新在屏的署名和头像，不重绘消息列表，以免翻历史时跳回最后一页。
+                const profile = getGroupMemberProfile(member);
+                const nickname = profile.groupNickname || profile.realName || '未知成员';
+                const id = CSS.escape(member.id);
+                document.querySelectorAll(`#message-area .message-wrapper[data-sender-id="${id}"]`).forEach(row => {
+                    const avatar = row.querySelector('.message-avatar');
+                    const name = row.querySelector('.group-nickname');
+                    const withdrawn = row.querySelector('.withdrawn-message');
+                    if (avatar) avatar.src = profile.avatar || './png/avatar_default.jpg';
+                    if (name) name.textContent = nickname;
+                    if (withdrawn) withdrawn.textContent = `${nickname}撤回了一条消息`;
+                });
+                document.querySelectorAll(`#message-area .quoted-sender[data-quoted-sender-id="${id}"]`).forEach(el => {
+                    el.textContent = `${nickname}：`;
+                });
+            }
         }
         editGroupMemberModal.classList.remove('visible');
     });
@@ -325,11 +342,14 @@ function setupGroupChatSystem() {
         selectedCharIds.forEach(charId => {
             const char = db.characters.find(c => c.id === charId);
             if (char) {
+                const memberId = `member_${char.id}`;
+                const previous = group.removedMembers?.find(m => m.id === memberId);
                 const newMember = {
-                    id: `member_${char.id}`,
+                    id: memberId,
                     originalCharId: char.id,
                     realName: char.realName,
-                    groupNickname: char.remarkName,
+                    // 首次入群用私聊备注初始化；重邀时保留这个群原来的昵称。
+                    groupNickname: previous?.groupNickname ?? char.remarkName,
                     persona: char.persona,
                     avatar: char.avatar
                 };
@@ -360,7 +380,10 @@ function setupGroupChatSystem() {
         }
 
         const targets = group.members.filter(m => selectedMemberIds.includes(m.id));
-        const names = targets.map(m => m.groupNickname || m.realName).join('、');
+        const names = targets.map(member => {
+            const { groupNickname, realName } = getGroupMemberProfile(member);
+            return groupNickname || realName || '群成员';
+        }).join('、');
         const ok = await AppUI.confirm(
             `确定把 ${names} 移出群聊"${group.name}"吗？\n聊天记录会保留，但他们不会再参与后续对话。`,
             '移除群成员', '确认移除', '取消'
@@ -370,14 +393,14 @@ function setupGroupChatSystem() {
         // 真正移除了人才触发时间跳过
         await processTimePerception(group, currentChatId, 'group');
 
-        // 归档到 removedMembers：历史气泡还要靠它取头像和群昵称
-        if (!group.removedMembers) group.removedMembers = [];
+        // 退群时冻结当下的真名、头像、人设和本群昵称；历史按 senderId 读这份快照。
+        // 保留 originalCharId 给语音用，但不再取角色库的新头像来改写历史。
+        group.removedMembers = (group.removedMembers || []).filter(m => !targets.some(target => target.id === m.id));
         for (const member of targets) {
-            if (!group.removedMembers.some(m => m.id === member.id)) {
-                group.removedMembers.push({ ...member });
-            }
+            const snapshot = { ...getGroupMemberProfile(member) };
+            group.removedMembers.push(snapshot);
             group.members = group.members.filter(m => m.id !== member.id);
-            await sendRemoveNotification(group, member.realName);
+            await sendRemoveNotification(group, snapshot.realName);
         }
 
         await saveSingleChat(currentChatId, 'group');
@@ -700,6 +723,32 @@ if (groupVoiceToneInput) {
     }
 }
 
+// 成员网格、移除与收件人列表共用头像和署名，显示时才解析，不改成员副本。
+function _appendGroupMemberIdentity(parent, member) {
+    const { avatar, groupNickname, realName } = getGroupMemberProfile(member);
+    const name = groupNickname || realName || '群成员';
+    const image = document.createElement('img');
+    image.src = avatar || './png/avatar_default.jpg';
+    image.alt = name;
+    const text = document.createElement('span');
+    text.textContent = name;
+    parent.append(image, text);
+}
+
+function _createGroupMemberChoice(member, prefix, className) {
+    const li = document.createElement('li');
+    li.className = className;
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.id = `${prefix}-${member.id}`;
+    input.value = member.id;
+    const label = document.createElement('label');
+    label.htmlFor = input.id;
+    _appendGroupMemberIdentity(label, member);
+    li.append(input, label);
+    return li;
+}
+
 function renderGroupMembersInSettings(group) {
     groupMembersListContainer.innerHTML = '';
 
@@ -732,7 +781,7 @@ function renderGroupMembersInSettings(group) {
         const memberDiv = document.createElement('div');
         memberDiv.className = 'group-member';
         memberDiv.dataset.id = member.id;
-        memberDiv.innerHTML = `<img src="${member.avatar}" alt="${member.groupNickname}"><span>${member.groupNickname}</span>`;
+        _appendGroupMemberIdentity(memberDiv, member);
         groupMembersListContainer.appendChild(memberDiv);
     });
 
@@ -757,15 +806,7 @@ function renderGroupRecipientSelectionList(actionText) {
     groupRecipientSelectionTitle.textContent = actionText;
     groupRecipientSelectionList.innerHTML = '';
     group.members.forEach(member => {
-        const li = document.createElement('li');
-        li.className = 'group-recipient-select-item';
-        li.innerHTML = `
-            <input type="checkbox" id="recipient-select-${member.id}" value="${member.id}">
-            <label for="recipient-select-${member.id}">
-                <img src="${member.avatar}" alt="${member.groupNickname}">
-                <span>${member.groupNickname}</span>
-            </label>`;
-        groupRecipientSelectionList.appendChild(li);
+        groupRecipientSelectionList.appendChild(_createGroupMemberChoice(member, 'recipient-select', 'group-recipient-select-item'));
     });
 }
 
@@ -896,49 +937,29 @@ if (groupVoiceToneSave) {
 
 function openGroupMemberEditModal(memberId) {
     const group = db.groups.find(g => g.id === currentChatId);
-    const member = group.members.find(m => m.id === memberId);
+    const member = group?.members.find(m => m.id === memberId);
     if (!member) return;
 
-    document.getElementById('edit-group-member-title').textContent = `修改群昵称`;
+    const originalChar = getGroupMemberCharacter(member);
+    const profile = getGroupMemberProfile(member, originalChar);
+    const linked = !!originalChar;
+    document.getElementById('edit-group-member-title').textContent = linked ? '修改群昵称' : '编辑群成员';
     document.getElementById('editing-member-id').value = member.id;
+    document.getElementById('edit-member-group-nickname').value = profile.groupNickname || '';
 
-    // 核心逻辑：检查是否关联了原始角色
-    let isLinkedCharacter = false;
-    let originalChar = null;
-
-    if (member.originalCharId) {
-        originalChar = db.characters.find(c => c.id === member.originalCharId);
-        if (originalChar) {
-            isLinkedCharacter = true;
-            // 强制同步：使用原始角色的最新数据
-            member.avatar = originalChar.avatar;
-            member.realName = originalChar.realName;
-            member.persona = originalChar.persona;
-        }
-    }
-
-    // 填充数据
-    document.getElementById('edit-member-avatar-preview').src = member.avatar;
-    document.getElementById('edit-member-group-nickname').value = member.groupNickname;
-    document.getElementById('edit-member-real-name').value = member.realName;
-    document.getElementById('edit-member-persona').value = member.persona;
-
-    // --- 如果是关联角色，禁用关键字段 ---
+    // 只填表单，不在打开时同步副本。未绑定或角色已删时才显示本地资料编辑项。
     const realNameInput = document.getElementById('edit-member-real-name');
     const personaInput = document.getElementById('edit-member-persona');
     const avatarPreview = document.getElementById('edit-member-avatar-preview');
-
-    if (isLinkedCharacter) {
-        realNameInput.disabled = true;
-        personaInput.disabled = true;
-        personaInput.placeholder = "该内容已与角色库同步，无法在群聊中修改。";
-        if (avatarPreview) avatarPreview.style.pointerEvents = 'none';
-    } else {
-        realNameInput.disabled = false;
-        personaInput.disabled = false;
-        personaInput.placeholder = "详细描述角色的性格、背景等。";
-        if (avatarPreview) avatarPreview.style.pointerEvents = 'auto';
-    }
+    const avatarUpload = document.getElementById('edit-member-avatar-upload');
+    realNameInput.value = profile.realName || '';
+    personaInput.value = profile.persona || '';
+    realNameInput.disabled = personaInput.disabled = linked;
+    realNameInput.closest('.form-group').hidden = personaInput.closest('.form-group').hidden = linked;
+    avatarPreview.src = profile.avatar || './png/avatar_default.jpg';
+    avatarPreview.style.pointerEvents = linked ? 'none' : '';
+    avatarUpload.disabled = linked;
+    avatarUpload.value = '';
 
     // 音色下拉。★ 关联角色时读写的是**角色库**那份 voicePresetId，不是成员副本 ——
     //   群聊播放时按 senderId → originalCharId → 角色 解析，存到成员上根本读不到。
@@ -953,12 +974,13 @@ function openGroupMemberEditModal(memberId) {
             opt.textContent = o.label;
             voiceSel.appendChild(opt);
         });
-        const source = isLinkedCharacter ? originalChar : member;
-        const want = (source && source.voicePresetId) || VOICE_PRESET_OFF;
+        const source = originalChar || member;
+        const want = source.voicePresetId || VOICE_PRESET_OFF;
         voiceSel.value = [...voiceSel.options].some(o => o.value === want)
             ? want : VOICE_PRESET_OFF;
+        voiceSel.dataset.initialValue = voiceSel.value;
         if (voiceHint) {
-            voiceHint.textContent = isLinkedCharacter
+            voiceHint.textContent = linked
                 ? '与角色库同步，改这里也会影响该角色的私聊'
                 : '该成员没有关联角色，音色只在这个群里生效';
         }
@@ -999,11 +1021,7 @@ function renderRemoveSelectionList() {
     }
     confirmRemoveMemberBtn.disabled = false;
     members.forEach(member => {
-        const li = document.createElement('li');
-        li.className = 'invite-member-select-item';
-        const label = member.groupNickname || member.realName;
-        li.innerHTML = `<input type="checkbox" id="remove-select-${member.id}" value="${member.id}"><label for="remove-select-${member.id}"><img src="${member.avatar}" alt="${label}"><span>${label}</span></label>`;
-        removeMemberSelectionList.appendChild(li);
+        removeMemberSelectionList.appendChild(_createGroupMemberChoice(member, 'remove-select', 'invite-member-select-item'));
     });
 }
 

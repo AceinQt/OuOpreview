@@ -219,13 +219,44 @@ function paFreezeScheduledAt(content, anchorTime) {
     }
 }
 
+// 群草稿只允许在群成员发言。新草稿在入池前就锁定成员 ID：之后即使改名也仍是同一人；
+// 已退群的 ID 不借同名者的身份。没有 ID 的老草稿只按当前真名/本群昵称认领，不猜旧真名、也不默认第一人。
+// 生成、CF 通知和两条本地落库路径共用此函数，不改池内草稿及其冻结的投递时间。
+function paResolveDraftMessages(chat, type, messages) {
+    if (!Array.isArray(messages)) return [];
+    if (type !== 'group') return messages;
+    const resolved = [];
+    for (const msg of messages) {
+        if (!msg) continue;
+        const member = msg.senderId != null
+            ? (chat.members || []).find(m => m.id === msg.senderId)
+            : findGroupMemberByName(chat, String(msg.sender || '').trim());
+        if (!member?.id) continue;
+        const { realName, groupNickname } = getGroupMemberProfile(member);
+        const sender = realName || groupNickname;
+        if (sender) resolved.push({ ...msg, senderId: member.id, sender });
+    }
+    return resolved;
+}
+
 /**
  * 往角色的主动消息队列中塞入一条预生成消息 (供外部“顺风车”功能调用)
  */
 function pushProactiveMessage(chatId, type, content, expireHours = 24) {
-    const chat = (db.characters ||[]).find(c => c.id === chatId) || (db.groups ||[]).find(g => g.id === chatId);
+    const character = (db.characters || []).find(c => c.id === chatId);
+    const chat = character || (db.groups || []).find(g => g.id === chatId);
     if (!chat) return;
-    
+    if (!character) {
+        // 总结顺带产出的草稿也要在生成时认领发言人；无有效发言的结果不能顶掉原本可用的池。
+        const slots = {};
+        for (const [slotId, slot] of Object.entries(content)) {
+            const messages = paResolveDraftMessages(chat, 'group', slot.messages);
+            if (messages.length) slots[slotId] = { ...slot, messages };
+        }
+        if (!Object.keys(slots).length) return;
+        content = slots;
+    }
+
     if (!chat.proactiveMessageQueue) chat.proactiveMessageQueue =[];
     chat.proactiveMessageQueue = chat.proactiveMessageQueue.filter(m => m.type !== type);
     
@@ -288,9 +319,10 @@ async function checkAndDeliverProactiveMessages() {
                 const topic = peek.content[key];
                 if (!topic || !topic._cfHandedOff || topic._cfMaterialized) continue;
                 if (typeof topic._cfScheduledAt !== 'number' || topic._cfScheduledAt > tNow) continue;
-                if (!Array.isArray(topic.messages) || !topic.messages.length) { delete peek.content[key]; materialized = true; continue; }
+                const messages = paResolveDraftMessages(chat, type, topic.messages || []);
+                if (!messages.length) { delete peek.content[key]; materialized = true; continue; }
 
-                let baseTs = Math.min(topic._cfScheduledAt, tNow - topic.messages.length * 1000);
+                let baseTs = Math.min(topic._cfScheduledAt, tNow - messages.length * 1000);
                 const putMsgs = [];
 
                 // 与本地投递路径(见下方 i===0 分支)一致：这批 peek 距上次真实互动超过 30 分钟，
@@ -317,8 +349,8 @@ async function checkAndDeliverProactiveMessages() {
                     }
                 }
 
-                for (let i = 0; i < topic.messages.length; i++) {
-                    const msgInfo = topic.messages[i];
+                for (let i = 0; i < messages.length; i++) {
+                    const msgInfo = messages[i];
                     let actionStr = msgInfo.action || '的消息';
                     if (['的照片', '发来的照片', '的照片/视频'].includes(actionStr)) actionStr = '发来的照片/视频';
                     else if (actionStr === '发来的语音') actionStr = '的语音';
@@ -346,11 +378,7 @@ async function checkAndDeliverProactiveMessages() {
                     if (actionStr === '撤回了一条消息' || actionStr === '撤回了上一条消息') {
                         newMsg.isWithdrawn = true; newMsg.originalContent = msgInfo.text;
                     }
-                    if (type === 'group' && chat.members && chat.members.length > 0) {
-                        const sName = (msgInfo.sender || '').trim();
-                        const matched = chat.members.find(m => m.realName === sName || m.groupNickname === sName);
-                        newMsg.senderId = matched ? matched.id : chat.members[0].id;
-                    }
+                    if (type === 'group') newMsg.senderId = msgInfo.senderId;
                     // 双语照片描述：与实时回复路径(chat_ai_service.js)对齐，英文摘到
                     // imagePromptEn、content 只留中文。主动消息同样会产出照片(见 1238 行示例格式)，
                     // 漏掉这里就会在通知和气泡里漏出英文
@@ -372,7 +400,7 @@ async function checkAndDeliverProactiveMessages() {
                     await saveMessagesToDB(putMsgs, chat.id, type);
                     if (typeof currentChatId === 'undefined' || currentChatId !== chat.id) {
                         // 未读只计真实消息，排除可能补插的 [time-divider] 视觉消息
-                        chat.unreadCount = (chat.unreadCount || 0) + topic.messages.length;
+                        chat.unreadCount = (chat.unreadCount || 0) + messages.length;
                     }
                 }
             }
@@ -577,11 +605,13 @@ async function checkAndDeliverProactiveMessages() {
             delete draft.content[candidate.slotId];
 
             if (roll <= candidate.probability) {
-                let msgsToPut =[]; 
-                console.log(`[抽奖成功] 组: ${candidate.slotId} 连发 ${candidate.messages.length} 条。`);
-                
-                for (let i = 0; i < candidate.messages.length; i++) {
-                    const msgInfo = candidate.messages[i];
+                const messages = paResolveDraftMessages(chat, type, candidate.messages);
+                if (!messages.length) continue; // 无人在群中认领，不算抽中发出，也不产生分隔线/未读。
+                let msgsToPut =[];
+                console.log(`[抽奖成功] 组: ${candidate.slotId} 连发 ${messages.length} 条。`);
+
+                for (let i = 0; i < messages.length; i++) {
+                    const msgInfo = messages[i];
                     let msgFakeTimestamp;
 
                     if (!isPeekSource && typeof msgInfo.scheduledAt === 'number') {
@@ -662,12 +692,7 @@ async function checkAndDeliverProactiveMessages() {
                         newMsg.originalContent = msgInfo.text;
                     }
 
-                    if (type === 'group' && chat.members && chat.members.length > 0) {
-                        const sName = msgInfo.sender.trim();
-                        const matchedMember = chat.members.find(m => m.realName === sName || m.groupNickname === sName);
-                        if (matchedMember) newMsg.senderId = matchedMember.id;
-                        else newMsg.senderId = chat.members[0].id;
-                    }
+                    if (type === 'group') newMsg.senderId = msgInfo.senderId;
 
                     // 双语照片描述：与实时回复路径(chat_ai_service.js)对齐，英文摘走、content 只留中文
                     if (typeof stripBilingualImagePrompt === 'function') stripBilingualImagePrompt(newMsg);
@@ -682,7 +707,7 @@ async function checkAndDeliverProactiveMessages() {
                 }
                 await saveMessagesToDB(msgsToPut, chat.id, type);
                 if (typeof currentChatId === 'undefined' || currentChatId !== chat.id) {
-                    chat.unreadCount = (chat.unreadCount || 0) + candidate.messages.length;
+                    chat.unreadCount = (chat.unreadCount || 0) + messages.length;
                 }
                 deliveredCount++;
 
@@ -1234,9 +1259,13 @@ async function generateBackgroundProactiveMessages(chat, maxCalls, type, queueTy
         }
 
         const targetSlots = getTargetSlots(new Date());
-        const senderInstruction = type === 'private' 
-            ? `行动者必须是你自己的名字（${chat.realName || chat.name}）` 
-            : `群聊必须严格使用群成员的真名（当前群成员真名列表：${(chat.members ||[]).map(m => m.realName).join('、')}，可多人互动）`;
+        const memberNames = type === 'group' ? (chat.members || []).map(member => {
+            const { realName, groupNickname } = getGroupMemberProfile(member);
+            return realName || groupNickname;
+        }).filter(Boolean) : [];
+        const senderInstruction = type === 'private'
+            ? `行动者必须是你自己的名字（${chat.realName || chat.name}）`
+            : `群聊必须严格使用群成员的真名（当前群成员真名列表：${memberNames.join('、')}，可多人互动）`;
         
         const now = new Date();
         const pad = (n) => n < 10 ? '0' + n : n;
@@ -1253,8 +1282,7 @@ async function generateBackgroundProactiveMessages(chat, maxCalls, type, queueTy
                 exampleFormat = `#SECRET_CHAT_${targetSlots[0].id.toUpperCase()}_80%#\n[08:15|${senderName}的消息:醒了吗？]\n[08:16|${senderName}的消息:路上居然看到一只猫]\n[08:17|${senderName}发来的照片/视频:路边的一只猫]\n\n#SECRET_CHAT_${targetSlots[0].id.toUpperCase()}_60%#\n[09:20|${senderName}的消息:你不会还没起床吧？]\n[09:21|${senderName}的语音:大懒虫快起来！]`;
             }
         } else {
-            const m1 = (chat.members && chat.members.length > 0) ? chat.members[0].realName : '群成员A';
-            const m2 = (chat.members && chat.members.length > 1) ? chat.members[1].realName : m1;
+            const [m1 = '群成员A', m2 = m1] = memberNames;
             exampleFormat = `#SECRET_CHAT_${targetSlots[0].id.toUpperCase()}_80%#\n[08:15|${m1}的消息:大家今天干嘛去？]\n[08:16|${m2}的表情包:躺平]\n\n#SECRET_CHAT_${targetSlots[0].id.toUpperCase()}_90%#\n[09:25|${m1}发来的照片/视频:刚做好的早餐]\n[09:26|${m2}的消息:看着不错哦！]`;
         }
 
@@ -1374,14 +1402,15 @@ const memoryLength = chat.maxMemory || 15;
                 });
             }
 
-            if (messages.length === 0 && block.length > 0) {
-                let defaultSender = type === 'private' ? (chat.realName || '系统') : (chat.name || '群成员');
+            // 裸文本只在私聊有唯一说话人。群聊既不能拿群名当人名，也不能把无署名的内容给第一人。
+            if (type === 'private' && messages.length === 0 && block.length > 0) {
                 messages.push({
                     time: null,
-                    sender: defaultSender,
-                    text: block.replace(/^[（(]|[）)]$/g, '').trim() 
+                    sender: chat.realName || '系统',
+                    text: block.replace(/^[（(]|[）)]$/g, '').trim()
                 });
             }
+            messages = paResolveDraftMessages(chat, type, messages);
 
             if (messages.length > 0) {
                 if (groupCounters[baseSlotName] === undefined) {

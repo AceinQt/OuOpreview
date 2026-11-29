@@ -552,7 +552,6 @@ async function _generateImageForMessage(message, { chatId, chatType, auto = fals
         cloudState: availability.cloudTarget ? 'pending' : 'none', errorCode: ''
     });
     await _saveImageMessage(targetMessage, chatId, chatType);
-    _refreshImageMessageBubble(targetMessage, chatId, chatType);
 
     let produced;
     try {
@@ -577,13 +576,11 @@ async function _generateImageForMessage(message, { chatId, chatType, auto = fals
             chatId, chatType, messageId: targetMessage.id, preset
         });
         await _saveImageMessage(targetMessage, chatId, chatType);
-        _refreshImageMessageBubble(targetMessage, chatId, chatType);
         throw error;
     }
 
     _setImageMediaState(targetMessage, chatId, chatType, 'ready', produced.readyPatch);
     await _saveImageMessage(targetMessage, chatId, chatType);
-    _refreshImageMessageBubble(targetMessage, chatId, chatType);
     _noticeImageLocalOnly(produced.localOnly);
 
     return {
@@ -610,9 +607,14 @@ function generateImageForMessage(message, options = {}) {
         chatId, chatType, auto: !!options.auto
     }));
     _imageGenerationInflight.set(key, task);
+    // 登记任务就刷新，排队的卡片也能立即提示。结束时先清任务再刷新，
+    // 即使校验或写库抛错，也不会留下「生成中」挡住重试。
     task.finally(() => {
-        if (_imageGenerationInflight.get(key) === task) _imageGenerationInflight.delete(key);
+        if (_imageGenerationInflight.get(key) !== task) return;
+        _imageGenerationInflight.delete(key);
+        _refreshImageMessageBubble(target, chatId, chatType);
     }).catch(() => {});
+    _refreshImageMessageBubble(target, chatId, chatType);
     // 兜网：接口失败已经在内层记过（带预设信息），这里补的是那些还没走到接口就
     // 退出的情况——没预设、没保存位置、找不到聊天。调用方只会弹 toast，
     // 不在这里记就彻底没有痕迹。重复记会被 _logImageFailure 的标记挡掉。
@@ -718,8 +720,11 @@ function _reconcilePreparedImage(task, { messageId, chatId, chatType, preset, av
             });
             _logImageFailure('超时后补写的预生成', error, { chatId, chatType, messageId, preset });
         }
-        await _saveImageMessage(message, chatId, chatType);
-        _refreshImageMessageBubble(message, chatId, chatType);
+        try {
+            await _saveImageMessage(message, chatId, chatType);
+        } finally {
+            _refreshImageMessageBubble(message, chatId, chatType);
+        }
     };
 
     return task.then(

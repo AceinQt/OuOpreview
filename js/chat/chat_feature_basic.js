@@ -90,7 +90,7 @@
                 return parts.join('').trim().replace(/[，,、]$/, '');
             }
 
-            // 取消息发送者的显示名（私聊/群聊、我方/对方）
+            // 图片转写后的消息协议按真名署名；群昵称只用于界面显示。
             function _resolveMsgSenderName(chat, message, chatType) {
                 if (message.role === 'user') {
                     return (chatType === 'private') ? chat.myName : chat.me.realName;
@@ -99,7 +99,7 @@
                     return chat.realName || chat.name;
                 }
                 const sender = findGroupMemberById(chat, message.senderId);
-                return sender ? sender.groupNickname : (chat.name || '未知成员');
+                return sender?.realName || sender?.groupNickname || '未知成员';
             }
 
             // 取识图 API 配置
@@ -530,12 +530,12 @@
                     chat.history.push(message);
                     addMessageBubble(message, currentChatId, currentChatType);
   await saveMessageToDB(message, currentChatId, currentChatType);                  
-                } else { // Group chat
+                } else { // 群转账只允许转给仍在群里的成员
                 let msgs =[];
         currentGroupAction.recipients.forEach(recipientId => {
                         const recipient = chat.members.find(m => m.id === recipientId);
                         if (recipient) {
-                            const content = `[${chat.me.realName} 向 ${recipient.realName} 转账：${amount}元；备注：${remark}]`;
+                            const content = `[${chat.me.realName} 向 ${getGroupMemberProfile(recipient).realName} 转账：${amount}元；备注：${remark}]`;
                             const message = {
                                 id: `msg_${Date.now()}_${recipientId}_${Math.random().toString(36).substr(2, 6)}`, 
                                 role: 'user',

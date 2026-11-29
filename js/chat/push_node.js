@@ -289,6 +289,12 @@ async function subscribe() {
         return finalContent;
     }
 
+    // 云端只收到排程时的通知文案。先与本地投递用同一规则认领发言人，再按本群昵称生成通知。
+    function draftNotificationMessages(chat, type, messages) {
+        const resolved = type === 'group' ? paResolveDraftMessages(chat, type, messages) : messages;
+        return resolved.map(m => ({ role: 'assistant', senderId: m.senderId, content: draftMsgToContent(chat, type, m) }));
+    }
+
     // 槽位 ID(noon_0 / afternoon_0)里 '_' 之前那截就是它属于哪个时段，
     // 与本地投递侧的 paWindowOfSlot 同义 —— 两边判定"同一时段"必须一致。
     function windowOfSlot(slotId) { return String(slotId).toLowerCase().split('_')[0]; }
@@ -359,7 +365,7 @@ async function subscribe() {
             if (windowOfSlot(slotId) === winWindow) delete draft.content[slotId];
         }
 
-        const notifMsgs = winner.slot.messages.map(m => ({ role: 'assistant', content: draftMsgToContent(chat, type, m) }));
+        const notifMsgs = draftNotificationMessages(chat, type, winner.slot.messages);
         const payload = window.NotifyCenter ? window.NotifyCenter.buildPushPayload(chat, type, notifMsgs) : null;
         if (!payload) return bail('消息内容算不出通知文案(可能都是系统/视觉类消息)');
         payload.chatId = chat.id;
@@ -510,7 +516,7 @@ async function subscribe() {
         const pick = valid[0];
         const times = pick.times;
 
-        const notifMsgs = pick.topic.messages.map(m => ({ role: 'assistant', content: draftMsgToContent(chat, type, m) }));
+        const notifMsgs = draftNotificationMessages(chat, type, pick.topic.messages);
         const payload = window.NotifyCenter ? window.NotifyCenter.buildPushPayload(chat, type, notifMsgs) : null;
         if (!payload) return say('peek: 话题内容算不出通知文案');
         payload.chatId = chat.id;

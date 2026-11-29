@@ -369,8 +369,7 @@ async function ensureVoiceClip({ text, profile, chatId, msgId,
 /** 群聊里按说话人名字找 senderId（和打字机循环里的口径一致） */
 function _findVoiceSenderId(chat, chatType, speakerName) {
     if (chatType !== 'group' || !speakerName) return null;
-    const hit = ((chat && chat.members) || []).find(
-        m => m.realName === speakerName || m.groupNickname === speakerName);
+    const hit = chat && findGroupMemberByName(chat, speakerName);
     return hit ? hit.id : null;
 }
 

@@ -230,7 +230,8 @@ function createMessageBubbleElement(message) {
     }
 
     // --- 双语模式判断逻辑 ---
-    const isBilingualMode = chat.bilingualModeEnabled;
+    // 双语模式只用于私聊；旧备份即使在群上带了这个标记，也不能跳过成员头像和署名。
+    const isBilingualMode = currentChatType === 'private' && chat.bilingualModeEnabled;
     let bilingualMatch = null;
     if (!regexCardResult && isBilingualMode && role === 'assistant') {
         const bilingualSource = message.regexKind === 'text' ? message.content : content;
@@ -334,7 +335,12 @@ function createMessageBubbleElement(message) {
     // 1. 【优先判断】如果是撤回状态
     if (isWithdrawn) {
         wrapper.className = 'message-wrapper system-notification';
-        const withdrawnText = (role === 'user') ? '你撤回了一条消息' : `${chat.remarkName || chat.name}撤回了一条消息`;
+        let name = role === 'user' ? '你' : (chat.remarkName || chat.name);
+        if (currentChatType === 'group' && role === 'assistant') {
+            const sender = findGroupMemberById(chat, senderId);
+            name = sender?.groupNickname || sender?.realName || '未知成员';
+            if (senderId) wrapper.dataset.senderId = senderId;
+        }
 
         let contentToShow = '';
         if (originalContent) {
@@ -345,10 +351,11 @@ function createMessageBubbleElement(message) {
         }
         contentToShow = contentToShow.replace(/\[.*?的消息：([\s\S]+?)\]/, '$1');
 
-        wrapper.innerHTML = `<div><span class="withdrawn-message">${withdrawnText}</span></div><div class="withdrawn-content">${DOMPurify.sanitize(contentToShow)}</div>`;
+        wrapper.innerHTML = `<div><span class="withdrawn-message"></span></div><div class="withdrawn-content">${DOMPurify.sanitize(contentToShow)}</div>`;
 
         const withdrawnMessageSpan = wrapper.querySelector('.withdrawn-message');
         if (withdrawnMessageSpan) {
+            withdrawnMessageSpan.textContent = `${name}撤回了一条消息`;
             withdrawnMessageSpan.addEventListener('click', () => {
                 // 多选模式下不展开原文，交给 #message-area 的委托去勾选。
                 if (isMultiSelectBlockingDetail()) return;
@@ -390,7 +397,10 @@ function createMessageBubbleElement(message) {
         if (renameMatch) bubbleText = `${renameMatch[1]}修改群名为"${renameMatch[2]}"`;
         if (memberRenameMatch) bubbleText = `${memberRenameMatch[1]}将${memberRenameMatch[2]}的群昵称修改为"${memberRenameMatch[3]}"`;
         if (selfRenameMatch) bubbleText = `${selfRenameMatch[1]}将自己的群昵称修改为"${selfRenameMatch[2]}"`;
-        wrapper.innerHTML = `<div class="system-notification-bubble">${bubbleText}</div>`;
+        const notification = document.createElement('div');
+        notification.className = 'system-notification-bubble';
+        notification.textContent = bubbleText;
+        wrapper.appendChild(notification);
         return wrapper;
     }
 
@@ -398,8 +408,6 @@ function createMessageBubbleElement(message) {
     let avatarUrl, bubbleTheme, senderNickname = '';
     const themeKey = chat.theme || 'white_blue';
     const theme = colorThemes[themeKey] || colorThemes['white_blue'];
-    let messageSenderId = isSent ? 'user_me' : senderId;
-
     if (isSent) {
         avatarUrl = (currentChatType === 'private') ? chat.myAvatar : chat.me.avatar;
         bubbleTheme = theme.sent;
@@ -407,13 +415,11 @@ function createMessageBubbleElement(message) {
         if (currentChatType === 'private') {
             avatarUrl = chat.avatar;
         } else {
+            // 在群读实时角色资料，退群读离开时的快照。不要再把归档成员拿去查角色库。
             const sender = findGroupMemberById(chat, senderId);
-            if (sender) {
-                avatarUrl = sender.avatar;
-                senderNickname = sender.groupNickname;
-            } else {
-                avatarUrl = './png/avatar_default.jpg';
-            }
+            avatarUrl = sender?.avatar || './png/avatar_default.jpg';
+            senderNickname = sender?.groupNickname || sender?.realName || '未知成员';
+            if (senderId) wrapper.dataset.senderId = senderId;
         }
         bubbleTheme = theme.received;
     }
@@ -656,13 +662,12 @@ function createMessageBubbleElement(message) {
         overlay.className = 'pv-card-image-overlay';
         overlay.style.backgroundImage = 'url("./png/card_photo.jpg")';
 
-        // 图片面不叠加提示文字，包括生成中／中断／失败和加载异常；正文仅在翻面后显示。
         const media = hasImageMedia && typeof normalizeImageMedia === 'function'
             ? normalizeImageMedia(message.media)
             : (hasImageMedia ? message.media : null);
-        const livePending = !!(media && media.state === 'pending'
-            && typeof isImageGenerationPending === 'function'
-            && isImageGenerationPending(message.id, typeof currentChatId !== 'undefined' ? currentChatId : ''));
+        // 看当前任务而不是落库的 pending：排队也要给反馈，刷新后中断的任务则要能重试。
+        const livePending = typeof isImageGenerationPending === 'function'
+            && isImageGenerationPending(message.id, typeof currentChatId !== 'undefined' ? currentChatId : '');
 
         // 两种动作共用右上角槽位；切到文字面时隐藏整组，不改各按钮的媒体状态。
         const actions = document.createElement('div');
@@ -673,7 +678,7 @@ function createMessageBubbleElement(message) {
         generateButton.title = media && (media.state === 'failed' || media.state === 'pending') ? '重试生成图片' : '生成图片';
         generateButton.setAttribute('aria-label', generateButton.title);
         generateButton.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></svg>';
-        generateButton.hidden = hasImageMedia && (!media || livePending || media.state === 'ready');
+        generateButton.hidden = livePending || (hasImageMedia && (!media || media.state === 'ready'));
         generateButton.addEventListener('click', async event => {
             event.preventDefault();
             // ★ 必须在 stopPropagation 之前判：多选模式下这次点击要留给
@@ -698,7 +703,16 @@ function createMessageBubbleElement(message) {
         });
         actions.appendChild(generateButton);
 
-        if (hasImageMedia) {
+        if (livePending) {
+            // 蒙版挂在图片面上，翻到文字面时会随封面一起淡出，不遮挡描述。
+            const mask = document.createElement('div');
+            mask.className = 'pv-card-generation-mask';
+            mask.setAttribute('role', 'status');
+            const label = document.createElement('span');
+            label.textContent = '生成中';
+            mask.appendChild(label);
+            overlay.appendChild(mask);
+        } else if (hasImageMedia) {
             // 右上角放大按钮：真实图片加载成功后才出现，点击打开图片查看器
             const zoomButton = document.createElement('button');
             zoomButton.type = 'button';
@@ -726,7 +740,7 @@ function createMessageBubbleElement(message) {
                     if (bubbleElement._imageHydrationToken !== token) return;
                     if (bubbleElement.ownerDocument && bubbleElement.ownerDocument.body && !bubbleElement.ownerDocument.body.contains(bubbleElement)) return;
                     if (!result || !result.bytes) {
-                        generateButton.hidden = !!(livePending || media && media.source === 'uploaded');
+                        generateButton.hidden = !!(media && media.source === 'uploaded');
                         bubbleElement.classList.add('pv-card-unavailable');
                         return;
                     }
@@ -950,13 +964,22 @@ function createMessageBubbleElement(message) {
                     quotedSenderName = chat.remarkName;
                 } else {
                     const sender = findGroupMemberById(chat, quote.senderId);
-                    quotedSenderName = sender ? sender.groupNickname : '未知成员';
+                    quotedSenderName = sender?.groupNickname || sender?.realName || '未知成员';
                 }
             }
             const quoteDiv = document.createElement('div');
             quoteDiv.className = 'quoted-message';
-            const sanitizedQuotedText = DOMPurify.sanitize(quote.content, { ALLOWED_TAGS: [] });
-            quoteDiv.innerHTML = `<span class="quoted-sender">${quotedSenderName}：</span><p class="quoted-text">${sanitizedQuotedText}</p>`;
+            const quotedSender = document.createElement('span');
+            quotedSender.className = 'quoted-sender';
+            quotedSender.textContent = `${quotedSenderName}：`;
+            if (currentChatType === 'group' && quote.senderId && quote.senderId !== 'user_me') {
+                quotedSender.dataset.quotedSenderId = quote.senderId;
+            }
+            const quotedText = document.createElement('p');
+            quotedText.className = 'quoted-text';
+            quotedText.innerHTML = DOMPurify.sanitize(quote.content, { ALLOWED_TAGS: [] });
+            quoteDiv.appendChild(quotedSender);
+            quoteDiv.appendChild(quotedText);
             bubbleElement.prepend(quoteDiv);
         }
         contentCol.appendChild(bubbleElement);

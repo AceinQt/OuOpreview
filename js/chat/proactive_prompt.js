@@ -113,25 +113,19 @@ function generateProactiveGroupPrompt(group) {
     prompt += `⚠️ 我不是你要扮演的对象，绝对不要生成任何以我的名义发出的消息。\n\n`;
 
     prompt += `## 👥 群成员列表及设定：\n`;
-    if (group.members) {
-        group.members.forEach(member => {
-            let realName = member.realName;
-            let persona = member.persona;
-            let availableStickers = "";
-            if (member.originalCharId && typeof db !== 'undefined' && db.characters) {
-                const originalChar = db.characters.find(c => c.id === member.originalCharId);
-                if (originalChar) {
-                    realName = originalChar.realName;
-                    persona = originalChar.persona;
-                    if (originalChar.stickerIds && originalChar.stickerIds.length > 0 && typeof db !== 'undefined' && db.myStickers) {
-                        availableStickers = originalChar.stickerIds.map(id => db.myStickers.find(s => s.id === id)).filter(Boolean).map(s => s.name).join('、');
-                    }
-                }
-            }
-            prompt += `- **${realName}**: ${persona || '无特定人设'}\n`;
-            if (availableStickers) prompt += `[该成员可用表情包]: ${availableStickers}\n`;
-        });
-    }
+    (group.members || []).forEach(member => {
+        const character = getGroupMemberCharacter(member);
+        const { realName, groupNickname, persona } = getGroupMemberProfile(member, character);
+        const availableStickers = (character?.stickerIds || [])
+            .map(id => db.myStickers?.find(s => s.id === id))
+            .filter(Boolean)
+            .map(s => s.name)
+            .join('、');
+        // 与正常群聊一致：昵称取本群，不把私聊备注当成群昵称告诉模型。
+        const nicknameHint = groupNickname && groupNickname !== realName ? `（群内昵称：${groupNickname}）` : '';
+        prompt += `- **${realName}**${nicknameHint}: ${persona || '无特定人设'}\n`;
+        if (availableStickers) prompt += `[该成员可用表情包]: ${availableStickers}\n`;
+    });
 
     if (worldBooksAfter) prompt += `重要事项说明：${worldBooksAfter}\n\n`;
     

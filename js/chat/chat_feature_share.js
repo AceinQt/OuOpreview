@@ -266,6 +266,20 @@ function setupShareFeature() {
         aiBtn.addEventListener('click', completeShareContent);
     }
 
+    const apiSelect = document.getElementById('share-ai-api-preset');
+    if (apiSelect) {
+        apiSelect.addEventListener('change', async () => {
+            const chat = (currentChatType === 'private')
+                ? (db.characters || []).find(c => c.id === currentChatId)
+                : (db.groups || []).find(g => g.id === currentChatId);
+            if (!chat) return;
+            // 只存预设名称引用，不复制凭据；空值表示跟随这间聊天室的 API。
+            chat.shareApiPreset = apiSelect.value;
+            _updateShareApiLabel(apiSelect);
+            await saveSingleChat(currentChatId, currentChatType);
+        });
+    }
+
     if (form) {
         form.addEventListener('submit', (e) => {
             e.preventDefault();
@@ -293,11 +307,32 @@ function setupShareFeature() {
     }
 }
 
+/** 打开弹窗和切换预设共用：可见文案、完整名称提示与实际选择保持一致。 */
+function _updateShareApiLabel(apiSelect) {
+    const name = apiSelect.value || '同聊天api';
+    const label = document.getElementById('share-ai-api-label');
+    if (label) label.textContent = name;
+    apiSelect.title = `补全api：${name}`;
+}
+
 function openShareModal() {
     const modal = document.getElementById('send-share-modal');
     const form = document.getElementById('send-share-form');
     if (!modal) return;
     if (form) form.reset();
+
+    const apiSelect = document.getElementById('share-ai-api-preset');
+    if (apiSelect) {
+        // 每次打开都从现有预设池刷新，新增/删除预设后不用重载页面。
+        populateChatApiPresetSelect(apiSelect, '同聊天api');
+        const chat = (currentChatType === 'private')
+            ? (db.characters || []).find(c => c.id === currentChatId)
+            : (db.groups || []).find(g => g.id === currentChatId);
+        apiSelect.value = chat?.shareApiPreset || '';
+        // 已删或已改名的预设回落「同聊天api」，选择器与实际请求必须保持一致。
+        if (apiSelect.selectedIndex < 0) apiSelect.value = '';
+        _updateShareApiLabel(apiSelect);
+    }
 
     // 上一轮补全可能还飞在路上（按钮停在"补全中…"、请求回来会写表单）。
     // 换个 session 号把它作废，再把按钮恢复成可点。
@@ -588,7 +623,8 @@ function sanitizeShareFieldText(text) {
 }
 
 /**
- * 这次补全用哪套凭据：跟着聊天走 —— 当前会话绑的预设优先，没绑回落全局默认。
+ * 这次补全用哪套凭据：补全专用预设优先；空值或预设已失效时「同聊天api」，
+ * 再按当前会话绑的聊天预设 → 全局默认回落。分享设置绝不改 chatApiPreset。
  *
  * 合并而不是二选一（`preset.data || db.apiSettings`）：预设里没填的字段
  * ——尤其是温度和流式开关——要能落到全局默认上。口径和 chat_ai_service.js
@@ -599,9 +635,9 @@ function sanitizeShareFieldText(text) {
  * vertexExpress 还要 projectId，挑字段会漏掉；温度和流式也会一起丢。
  */
 function _getShareApiConfig(chat) {
-    const presetName = chat && chat.chatApiPreset;
-    const preset = presetName && (db.apiPresets || [])
-        .find(p => p.name === presetName && (!p.type || p.type === 'chat'));
+    const chatPresets = (db.apiPresets || []).filter(p => !p.type || p.type === 'chat');
+    const preset = chatPresets.find(p => p.name === chat?.shareApiPreset && p.data)
+        || chatPresets.find(p => p.name === chat?.chatApiPreset && p.data);
     if (!preset?.data) {
         const cfg = db.apiSettings || {};
         return { ...cfg, presetName: cfg.presetName || cfg.activePreset || '全局默认' };
@@ -664,11 +700,8 @@ async function _buildShareCompletionContext(chat) {
         // 群聊没有"一个角色档案"，对应位置换成成员名单。成员的真名/人设优先读
         // 原角色卡（群成员那份副本会过时），口径和 group_prompt.js 一致。
         const roster = (chat.members || []).map(member => {
-            const origin = member.originalCharId
-                ? (db.characters || []).find(c => c.id === member.originalCharId) : null;
-            const realName = (origin && origin.realName) || member.realName || member.groupNickname || '成员';
-            const persona = (origin && origin.persona) || member.persona;
-            return `- ${realName}：${persona || '无特定人设'}`;
+            const { realName, groupNickname, persona } = getGroupMemberProfile(member);
+            return `- ${realName || groupNickname || '成员'}：${persona || '无特定人设'}`;
         });
         const profile = [`## 👥 群聊档案`, `**群名**：${chat.name || '群聊'}`];
         if (roster.length) profile.push(`**群成员**：\n${roster.join('\n')}`);

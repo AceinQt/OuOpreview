@@ -56,10 +56,13 @@ function setupCharacterEditScreen() {
             const char = db.characters.find(c => c.id === charId);
             if (!char) return;
 
+            // 读原始路径，避免预览图的 .src 把相对地址补成绝对地址，误判为换了头像。
+            const avatar = charAvatarPreview.getAttribute('src') || '';
+            const avatarChanged = avatar !== (char.avatar || '');
             char.realName   = document.getElementById('character-edit-realname').value;
             char.remarkName = document.getElementById('character-edit-remarkname').value;
             char.persona    = document.getElementById('character-edit-desc').value;
-            char.avatar     = charAvatarPreview.src;
+            char.avatar     = avatar;
 
             if (typeof saveSingleChat === 'function') await saveSingleChat(charId, 'private');
             if (typeof renderContacts === 'function') renderContacts();
@@ -68,6 +71,11 @@ function setupCharacterEditScreen() {
             if (window.currentChatId === charId && window.currentChatType === 'private') {
                 const titleEl = document.getElementById('chat-room-title');
                 if (titleEl) titleEl.textContent = char.remarkName;
+                if (avatarChanged) {
+                    // 返回聊天室会复用已有气泡。只替换对方的头像，不重绘历史或打断当前滚动位置。
+                    document.querySelectorAll('#message-area .message-wrapper.received > .message-bubble-row > .message-avatar-col > img.message-avatar')
+                        .forEach(img => { img.src = char.avatar; });
+                }
             }
 
             showToast('角色信息已更新');
@@ -119,9 +127,7 @@ function setupCharacterEditScreen() {
                 return;
             }
 
-            // 执行真正的删除逻辑
-            if (typeof dexieDB !== 'undefined' && dexieDB.characters) await dexieDB.characters.delete(charId);
-            db.characters = db.characters.filter(c => c.id !== charId);
+            await deleteCharacterKeepingGroupProfiles(charId);
             if (typeof clearChatHistoryInDB === 'function') await clearChatHistoryInDB(charId);
             if (typeof renderContacts === 'function') renderContacts();
             if (typeof renderChatList === 'function') renderChatList();

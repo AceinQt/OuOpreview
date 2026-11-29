@@ -950,6 +950,26 @@ window.restoreAllTablesToDB = async () => {
     console.log('✅ 全量写回完成（备份恢复）, 时间戳:', now);
 };
 
+// 删角色前才给在群成员留最后一份资料。平时直接读角色库，无须每次改头像就重写所有群。
+// 更新群副本和删除角色必须一起成功；不碰已退群的历史归档，也不覆盖各群自己的昵称。
+async function deleteCharacterKeepingGroupProfiles(charId) {
+    const character = db.characters.find(c => c.id === charId);
+    const fields = character && { realName: character.realName, avatar: character.avatar,
+        persona: character.persona, voicePresetId: character.voicePresetId };
+    const affected = fields ? (db.groups || []).filter(g => (g.members || []).some(m => m.originalCharId === charId)) : [];
+    await dexieDB.transaction('rw', dexieDB.groups, dexieDB.characters, async () => {
+        for (const group of affected) {
+            const members = group.members.map(m => m.originalCharId === charId ? { ...m, ...fields } : m);
+            if (!await dexieDB.groups.update(group.id, { members })) throw new Error('无法保存群成员资料');
+        }
+        await dexieDB.characters.delete(charId);
+    });
+    for (const group of affected) {
+        for (const m of group.members) if (m.originalCharId === charId) Object.assign(m, fields);
+    }
+    db.characters = db.characters.filter(c => c.id !== charId);
+}
+
 // --- 元数据保存 ---
 window.saveSingleChat = async (chatId, chatType) => {
     try {

@@ -118,19 +118,12 @@ function getForumGenerationContext() {
                 context += `--- 群聊: ${group.name} ---\n`;
 
                 const memberLines = [];
-                const memberDisplayNames = {}; // 成员id -> 显示名，供下面的聊天记录复用，避免用到过期快照名
                 (group.members || []).forEach(m => {
-                    // 优先回查原角色卡拿最新的真名/昵称/人设，与 group_prompt.js 的口径保持一致
-                    const originalChar = m.originalCharId
-                        ? (db.characters || []).find(c => c.id === m.originalCharId)
-                        : null;
-                    const realName = (originalChar && originalChar.realName)  || m.realName;
-                    const nickname = (originalChar && originalChar.remarkName) || m.groupNickname;
-                    const persona  = (originalChar && originalChar.persona)   || m.persona;
+                    const originalChar = getGroupMemberCharacter(m);
+                    const { realName, groupNickname: nickname, persona } = getGroupMemberProfile(m, originalChar);
 
                     const displayName = realName || nickname;
                     if (!displayName) return;
-                    memberDisplayNames[m.id] = displayName;
                     const nickPart = (nickname && nickname !== displayName) ? `（群昵称：${nickname}）` : '';
 
                     // 该角色的人设若上面已经注入过（单独绑定了它，或它同时在别的关联群里），这里只留个名字
@@ -152,7 +145,8 @@ function getForumGenerationContext() {
                             if (msg.role === 'user') {
                                 name = group.me?.realName || 'User';
                             } else {
-                                name = memberDisplayNames[msg.senderId] || '未知成员';
+                                const sender = findGroupMemberById(group, msg.senderId);
+                                name = sender?.realName || sender?.groupNickname || '未知成员';
                             }
                             let cleanContent = msg.content;
                             if (typeof cleanContent !== 'string') cleanContent = "[非文本消息]";

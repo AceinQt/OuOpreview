@@ -284,7 +284,11 @@ async function openChatSidebarVoiceDialog() {
                  + '关闭后：消息立刻出现，点播放键时才合成，需要现场等。\n\n'
                  + '单条耗时看服务商，豆包约 20 秒，MiniMax 快得多。'
         }
-    ], { title: '语音消息', confirmText: '保存', cancelText: '取消' });
+    ], {
+        title: '语音消息', confirmText: '保存设置', cancelText: '取消',
+        // 与识图 API 共用提示和短屏布局，不影响其他通用表单弹窗。
+        dialogClass: 'chat-sidebar-voice-dialog'
+    });
     if (!result) return;
     await saveChatSidebarVoiceSettings(result);
 }
@@ -584,8 +588,7 @@ function goBackToContacts() {
                         }
 
                         if (chatType === 'private') {
-                            await dexieDB.characters.delete(chatId);
-                            db.characters = db.characters.filter(c => c.id !== chatId);
+                            await deleteCharacterKeepingGroupProfiles(chatId);
                         } else {
                             await dexieDB.groups.delete(chatId);
                             db.groups = db.groups.filter(g => g.id !== chatId);

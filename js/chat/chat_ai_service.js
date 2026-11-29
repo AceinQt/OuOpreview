@@ -439,7 +439,8 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
             const trimmedResponse = processedResponse.trim();
             let messages;
 
-            if (trimmedResponse.startsWith('<') && trimmedResponse.endsWith('>')) {
+            // 私聊整段 HTML 只有一个发件人；群聊即使只回一张 HTML 卡也要解析 char 才能认领。
+            if (targetChatType !== 'group' && trimmedResponse.startsWith('<') && trimmedResponse.endsWith('>')) {
                 messages =[{ type: 'html', content: trimmedResponse }];
             } else {
                 messages = getMixedContent(processedResponse).filter(item => item.content.trim() !== '');
@@ -681,15 +682,16 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
                     const standardRegex = /\[(.*?)((?:的消息|的语音|的表情包|发送的表情包|发来的照片\/视频|发送了位置|的分享))[:：]/;
                     const quoteRegex = /\[(.*?)引用["“](.*?)["”]并回复[:：]([\s\S]*?)\]/;
 
-                    const quoteMatch = item.content.match(quoteRegex);
-                    const standardMatch = item.content.match(standardRegex);
+                    // HTML 消息只认外层 char；卡片正文里举别人的发言或引用为例，并不改变这张卡的作者。
+                    const quoteMatch = item.type !== 'html' && item.content.match(quoteRegex);
+                    const standardMatch = item.type !== 'html' && item.content.match(standardRegex);
 
                     if (quoteMatch) {
                         const senderName = quoteMatch[1];
                         const quotedText = quoteMatch[2]; 
                         const replyText = quoteMatch[3];  
 
-                        const sender = group.members.find(m => (m.realName === senderName || m.groupNickname === senderName));
+                        const sender = findGroupMemberByName(group, senderName);
                         
                         if (sender) {
                             const originalMessage = group.history.slice().reverse().find(m => {
@@ -699,7 +701,7 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
                                 return contentText.trim().includes(quotedText.trim());
                             });
 
-                            const messageContent = `[${sender.realName}的消息：${replyText}]`; 
+                            const messageContent = `[${getGroupMemberProfile(sender).realName || senderName}的消息：${replyText}]`;
                             const message = {
                                 id: `msg_${Date.now()}_${Math.random()}`,
                                 role: 'assistant',
@@ -725,7 +727,7 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
                     } 
                     else if (standardMatch || item.char) {
                         const senderName = item.char || (standardMatch[1]);
-                        const sender = group.members.find(m => (m.realName === senderName || m.groupNickname === senderName));
+                        const sender = findGroupMemberByName(group, senderName);
                         
                         if (sender) {
                             const message = {
@@ -847,9 +849,10 @@ async function getAiReply(chatId, chatType, isBackground = false, proactiveApiPr
             x.name === _overrideName && (!x.type || x.type === 'chat')
         );
         if (_preset && _preset.data) {
-            // Flex 和费率都属于当前预设，缺字段不能继承另一份全局计费配置。
+            // Flex、联网搜索和费率都属于当前预设，缺字段不能继承另一份全局配置。
             effectiveApiSettings = { ...db.apiSettings, ..._preset.data,
                 flexEnabled: !!_preset.data.flexEnabled,
+                webSearchEnabled: !!_preset.data.webSearchEnabled,
                 usagePricing: _preset.data.usagePricing, presetName: _preset.name };
         }
     }
@@ -1184,10 +1187,11 @@ requestBody = { model: model, messages: apiMessages, stream: streamEnabled, temp
 
         // 聊天保留自己的 prompt/SSE 渲染，但发送前必须过共享请求构造，
         // 只借端点函数会漏掉 Gemini 的 Flex body（曾经开关开着也没发出去）。
+        // 联网搜索只在聊天回复这里按预设开关传进去，其他调用不搜索。
         const { endpoint, headers, body } = buildLLMRequest(
             normalizeLLMConfig(effectiveApiSettings),
             requestBody,
-            { stream: streamEnabled }
+            { stream: streamEnabled, webSearch: !!effectiveApiSettings.webSearchEnabled }
         );
 
         usageTracker = typeof beginApiUsage === 'function' ? beginApiUsage({

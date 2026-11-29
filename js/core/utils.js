@@ -687,13 +687,13 @@ async confirm(content, title = "确认操作", confirmText = "确定", cancelTex
     },
 
     /**
-     * 通用多字段表单弹窗（复用 components.css / api.css 的 .form-group、.switch 样式，不新增 CSS）
+     * 通用多字段表单弹窗（复用 components.css / api.css 的 .form-group、.switch 样式）
      * @param {Array<{type:'select'|'switch'|'text'|'note', key:string, label:string, options?:Array<{value:string,label:string}>, value?:any, placeholder?:string, hint?:string}>} fields
-     *        note 类型只展示不可编辑，也不会出现在返回的结果里（给"这个值在别处改"用）
-     * @param {object} opts { title, confirmText, cancelText }
+     *        note 类型只展示不可编辑，也不会出现在返回的结果里（给"这个值在别处改"用）；label 显式为空时不显示标题
+     * @param {object} opts { title, confirmText, cancelText, dialogClass }；dialogClass 仅在本次弹窗中生效
      * @returns {Promise<object|null>} 返回 { key: value } 映射；取消返回 null
      */
-    async form(fields = [], { title = '设置', confirmText = '保存', cancelText = '取消' } = {}) {
+    async form(fields = [], { title = '设置', confirmText = '保存', cancelText = '取消', dialogClass = '' } = {}) {
         return new Promise((resolve) => {
             const overlay        = document.getElementById('app-global-dialog');
             const titleEl        = document.getElementById('global-dialog-title');
@@ -710,6 +710,9 @@ async confirm(content, title = "确认操作", confirmText = "确定", cancelTex
 
             // 劫持 input-container：把原有子节点整体存下来，关闭时原样塞回。
             // 注意别学 select() 那样关闭时硬拼 innerHTML 还原——两个弹窗叠开时，后关的会冲掉前面的 DOM。
+            // 专用布局只挂在本次表单上，关闭时撤掉，避免后续 prompt/confirm 串用。
+            const addedDialogClass = dialogClass && !overlay.classList.contains(dialogClass);
+            if (addedDialogClass) overlay.classList.add(dialogClass);
             const savedNodes   = Array.from(inputContainer.childNodes);
             const savedDisplay = inputContainer.style.display;
             inputContainer.innerHTML = '';
@@ -721,10 +724,14 @@ async confirm(content, title = "确认操作", confirmText = "确定", cancelTex
             fields.forEach(field => {
                 const row = document.createElement('div');
                 row.className = field.type === 'switch' ? 'form-group form-group-switch' : 'form-group';
+                if (field.type === 'note') row.classList.add('appui-note-row');
 
-                const labelEl = document.createElement('label');
-                labelEl.innerText = field.label || field.key;
-                row.appendChild(labelEl);
+                // 空标题是有意隐藏说明的标题，不能回退成 autoHint 这样的内部键名。
+                if (field.label !== '') {
+                    const labelEl = document.createElement('label');
+                    labelEl.innerText = field.label || field.key;
+                    row.appendChild(labelEl);
+                }
 
                 if (field.type === 'note') {
                     // 只展示、不可编辑、不参与取值。用于"这个值在别处改"这类场景，
@@ -779,6 +786,7 @@ async confirm(content, title = "确认操作", confirmText = "确定", cancelTex
 
             const close = () => {
                 overlay.classList.remove('visible');
+                if (addedDialogClass) overlay.classList.remove(dialogClass);
                 inputContainer.innerHTML = '';
                 savedNodes.forEach(node => inputContainer.appendChild(node));
                 inputContainer.style.display = savedDisplay || 'none';
@@ -1080,6 +1088,27 @@ window.MSG_IMAGE_PLACEHOLDER = MSG_IMAGE_PLACEHOLDER;
 window.isImageOnlyMessage    = isImageOnlyMessage;
 window.messageToPlainText    = messageToPlainText;
 
+// 群里只单独维护昵称。入群时保存的头像、真名、人设是失去绑定后的兜底，不是实时档案。
+function getGroupMemberCharacter(member) {
+    if (!member?.originalCharId) return null;
+    return (db.characters || []).find(c => c.id === member.originalCharId) || null;
+}
+
+// 供渲染、提示词和署名匹配使用，不回写成员，也不把私聊备注混进群昵称。
+// 有绑定时即使人设被清空也要尊重角色档案，不能用 || 把旧人设捞回来。
+function getGroupMemberProfile(member, character = getGroupMemberCharacter(member)) {
+    if (!character) return member;
+    return { ...member, realName: character.realName, avatar: character.avatar, persona: character.persona };
+}
+
+// 模型按真名署名；若恰好与别人的群昵称重名，先认真名，避免消息错挂在另一人名下。
+function findGroupMemberByName(group, name) {
+    if (!name) return null;
+    const members = group.members || [];
+    return members.find(m => getGroupMemberProfile(m).realName === name)
+        || members.find(m => m.groupNickname === name) || null;
+}
+
 // ================================================================
 // === findGroupMemberById: 按 senderId 找群成员，退群的从归档里找 ===
 //   被移出群聊的成员会从 group.members 挪到 group.removedMembers，
@@ -1087,9 +1116,10 @@ window.messageToPlainText    = messageToPlainText;
 // ================================================================
 function findGroupMemberById(group, senderId) {
     if (!group || !senderId) return null;
-    return (group.members || []).find(m => m.id === senderId)
-        || (group.removedMembers || []).find(m => m.id === senderId)
-        || null;
+    const active = (group.members || []).find(m => m.id === senderId);
+    if (active) return getGroupMemberProfile(active);
+    // 已退群的历史保留离开时的快照，不随角色库后续修改变动。
+    return (group.removedMembers || []).find(m => m.id === senderId) || null;
 }
 window.findGroupMemberById = findGroupMemberById;
 

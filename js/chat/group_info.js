@@ -1,4 +1,4 @@
-// --- START OF FILE group_info.js ---
+// 群聊资料与统计页
 
 /**
  * 初始化群聊信息页面的所有事件（仅 DOMContentLoaded 时调用一次）
@@ -267,28 +267,29 @@ function _renderGroupInfoMembers(group) {
     container.innerHTML = '';
 
     (group.members || []).forEach(member => {
-        let avatar   = member.avatar || '';
-        let realName = member.realName || '—';
-
-        if (member.originalCharId) {
-            const orig = db.characters && db.characters.find(c => c.id === member.originalCharId);
-            if (orig) { avatar = orig.avatar || avatar; realName = orig.realName || realName; }
-        }
-
+        const { avatar, realName, groupNickname } = getGroupMemberProfile(member);
         const item = document.createElement('div');
         item.className = 'group-info-member-item';
-        item.innerHTML = `
-            <img src="${avatar}" alt="${realName}" class="group-info-member-avatar">
-            <span class="group-info-member-nick">${realName}</span>
-        `;
+        const image = document.createElement('img');
+        image.className = 'group-info-member-avatar';
+        image.src = avatar || './png/avatar_default.jpg';
+        image.alt = realName || groupNickname || '群成员';
+        const nick = document.createElement('span');
+        nick.className = 'group-info-member-nick';
+        nick.textContent = groupNickname || realName || '—';
+        item.append(image, nick);
+        if (realName && realName !== nick.textContent) {
+            const name = document.createElement('span');
+            name.className = 'group-info-member-realname';
+            name.textContent = `（${realName}）`;
+            item.appendChild(name);
+        }
 
-        // 点击头像：已绑定的直接进 char_info；存量未绑定的先问要不要新建档案
+        // 点击头像：已绑定的直接进角色档案；存量未绑定的先问要不要新建档案。
         item.style.cursor = 'pointer';
         item.addEventListener('click', async () => {
             // 点击时实时查找，避免持有渲染时的旧引用
-            let origChar = member.originalCharId
-                ? (db.characters || []).find(c => c.id === member.originalCharId)
-                : null;
+            let origChar = getGroupMemberCharacter(member);
 
             if (!origChar) {
                 origChar = await _createAndBindMemberPersona(group, member);
@@ -305,13 +306,13 @@ function _renderGroupInfoMembers(group) {
 
 /**
  * 存量群成员没有绑定私聊档案（或绑定的角色已被删除）时，
- * 用群内的成员信息新建一个角色档案并回绑，这样人设才能编辑、私聊也能接上。
+ * 用群内的成员信息新建一个角色档案并回绑，之后从角色档案统一维护资料，也能发起私聊。
  * @returns {Promise<Object|null>} 新建好的角色，取消则返回 null
  */
 async function _createAndBindMemberPersona(group, member) {
     const displayName = member.groupNickname || member.realName || '该成员';
     const ok = await AppUI.confirm(
-        `"${displayName}"还没有绑定角色档案，无法编辑人设。\n是否用本群中的成员信息新建一个档案并自动绑定？`,
+        `“${displayName}”还没有绑定角色档案。\n是否用本群中的成员信息新建一个档案并自动绑定？`,
         '未绑定档案', '新建并绑定', '取消'
     );
     if (!ok) return null;
@@ -435,24 +436,13 @@ async function _renderGroupTokenStatsInner(group, statsPanel, _hideLoading) {
     let membersStr = meRealName + '\n' + mePersona + '\n';
 
     (group.members || []).forEach(member => {
-        let realName = member.realName   || '';
-        let nickname = member.groupNickname || '';
-        let persona  = member.persona    || '';
-        let stickers = '';
-        if (member.originalCharId) {
-            const orig = db.characters && db.characters.find(c => c.id === member.originalCharId);
-            if (orig) {
-                realName = orig.realName    || realName;
-                nickname = orig.remarkName  || nickname;
-                persona  = orig.persona     || persona;
-                if (orig.stickerIds && orig.stickerIds.length > 0) {
-                    stickers = orig.stickerIds
-                        .map(id => db.myStickers && db.myStickers.find(s => s.id === id))
-                        .filter(Boolean).map(s => s.name).join('、');
-                }
-            }
-        }
-        membersStr += realName + nickname + persona + stickers + '\n';
+        const character = getGroupMemberCharacter(member);
+        const { realName, groupNickname, persona } = getGroupMemberProfile(member, character);
+        // 群昵称不取私聊备注；只有表情包要另外读角色库，和群聊提示词保持一致。
+        const stickers = (character?.stickerIds || [])
+            .map(id => db.myStickers && db.myStickers.find(s => s.id === id))
+            .filter(Boolean).map(s => s.name).join('、');
+        membersStr += (realName || '') + (groupNickname || '') + (persona || '') + stickers + '\n';
     });
     const membersTokens = _gEst(membersStr);
 
@@ -525,4 +515,4 @@ function _gFmt(num) {
 window.setupGroupInfoScreen = setupGroupInfoScreen;
 window.openGroupInfoScreen  = openGroupInfoScreen;
 
-// --- END OF FILE group_info.js ---
+// 群聊资料与统计页结束

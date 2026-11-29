@@ -243,6 +243,19 @@ function buildLLMRequest(cfg, body, o = {}) {
     } else if ((cfg?.provider || 'newapi') === 'newapi' && cfg?.flexEnabled) {
         body = { ...body, service_tier: 'flex' };
     }
+    // 联网搜索：只在调用方显式传 o.webSearch 时加（目前只有聊天回复会传，开关在预设上，默认关闭）。
+    // 不读 cfg 自动开：总结、识图、记忆等后台调用一律不搜索，免得变慢、多花钱。
+    // 三家写法不同：NewAPI 用 OpenAI 的顶层 web_search_options（代理需支持）；
+    // Gemini 原生是 tools 里的 google_search，Vertex 原生是 googleSearch。其他 provider 不加。
+    if (o.webSearch) {
+        const provider = cfg?.provider || 'newapi';
+        if (provider === 'newapi') {
+            body = { ...body, web_search_options: body.web_search_options || {} };
+        } else if (provider === 'gemini' || provider === 'vertexExpress') {
+            const tool = provider === 'gemini' ? { google_search: {} } : { googleSearch: {} };
+            body = { ...body, tools: [...(Array.isArray(body.tools) ? body.tools : []), tool] };
+        }
+    }
     // OpenAI 兼容流的用量通常在正文结束后的独立帧，须显式请求并读到 EOF。
     if (!target.isGeminiShape && o.stream) {
         body = { ...body, stream_options: { ...body.stream_options, include_usage: true } };
