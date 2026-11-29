@@ -2,7 +2,7 @@
 // github_repos.js — 云端仓库设置页（GitHub / VPS WebDAV）
 // ============================================================
 // 凭据归一化、请求、错误转人话、连通性检查都在 js/api/github_repo_api.js，
-// 本文件只管这个 screen 的表单读写。
+// 本文件只管这个页面的表单读写，迁移弹窗与迁移流程在 cloud_repo_migration.js。
 //
 // 页面分「仓库配置」和「用途配置」两段，对应两层数据：
 //   db.githubRepos    —— 仓库定义（含令牌或密码）。同一个仓库能被多个用途共用
@@ -56,7 +56,7 @@ AppHelp.register('github', {
             + '但仍可更新令牌或密码。删除仓库后，即使再新增同地址仓库，ID 不同也不能自动恢复旧引用；'
             + '需要恢复含原仓库 ID 的配置/备份，并补齐对应凭据。\n\n'
             + '【GitHub → VPS 迁移】\n'
-            + '先分别保存 GitHub 和 WebDAV 仓库，再用下方入口盘点并迁移。本机仍引用的文件按原路径复制、读回校验后更新引用；'
+            + '先分别保存 GitHub 和 WebDAV 仓库，再点「保存仓库配置」左侧的「迁移」打开弹窗。本机仍引用的文件按原路径复制、读回校验后更新引用；'
             + '完成后将来源用途切向 VPS，并生成新的无密钥完整备份。旧备份、无引用文件和 Git 历史不会搬运，GitHub 原件保留。'
             + '目标请用独立目录，已有其他完整备份或同名不同内容不会覆盖；取消/失败会保留已校验部分，重试接续。\n\n'
             + '【语音备份范围】\n'
@@ -158,6 +158,10 @@ function _ghUpdateProviderFields() {
         const row = document.getElementById(id);
         if (row) row.style.display = visible ? 'flex' : 'none';
     });
+    // 只移动同一颗按钮：GitHub 放在分支右侧，WebDAV 放在用户名右侧，事件和加载状态都保留。
+    const testButton = document.getElementById('gh-test-btn');
+    const testHost = document.getElementById(isWebdav ? 'gh-repo-username-controls' : 'gh-repo-branch-controls');
+    if (testButton && testHost) testHost.appendChild(testButton);
     const tokenLabel = document.getElementById('gh-repo-token-label');
     const usernameLabel = document.getElementById('gh-repo-username-label');
     if (tokenLabel) tokenLabel.textContent = isWebdav ? 'WebDAV 密码' : 'GitHub 访问令牌';
@@ -530,6 +534,8 @@ function openGithubReposScreen() {
     on('gh-del-repo', _ghDeleteRepo);
     on('gh-test-btn', testGithubRepoConnection);
     on('gh-save-btn', saveGithubRepos);
+    on('gh-migrate-btn', openCloudRepoMigrationModal);
+    on('gh-migrate-close', closeCloudRepoMigrationModal);
     // header 右上角的问号 = 整页说明。小标题旁边那两个问号走 HTML 里的 onclick
     on('gh-help-btn', () => AppHelp.show('github', 'page'));
 

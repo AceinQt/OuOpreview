@@ -825,7 +825,7 @@ async function _rebuildChunkRawText(block, chat) {
         const _getName = m => {
             if (m.role === 'user') return currentChatType === 'private' ? '我' : (chat.me?.realName || '我');
             if (currentChatType === 'private') return chat.realName;
-            const sender = chat.members?.find(mem => mem.id === m.senderId);
+            const sender = findGroupMemberById(chat, m.senderId);
             return sender ? sender.realName : '未知成员';
         };
 
@@ -870,7 +870,7 @@ async function _rebuildRawText(summaryItem, chat) {
     const _getName = m => {
         if (m.role === 'user') return currentChatType === 'private' ? '我' : (chat.me?.realName || '我');
         if (currentChatType === 'private') return chat.realName;
-        const sender = chat.members?.find(mem => mem.id === m.senderId);
+        const sender = findGroupMemberById(chat, m.senderId);
         return sender ? sender.realName : '未知成员';
     };
 

@@ -208,6 +208,19 @@ function refreshCloudMigrationOptions() {
     }
 }
 
+// 弹窗只展示已保存仓库，打开它不能保存或改写当前页面的配置草稿。
+function openCloudRepoMigrationModal() {
+    refreshCloudMigrationOptions();
+    const modal = document.getElementById('cloud-repo-migration-modal');
+    if (modal) modal.classList.add('visible');
+}
+
+function closeCloudRepoMigrationModal() {
+    if (CloudRepoMigration.isBusy()) return;
+    const modal = document.getElementById('cloud-repo-migration-modal');
+    if (modal) modal.classList.remove('visible');
+}
+
 async function startCloudRepoMigration() {
     if (CloudRepoMigration.isBusy()) return;
     const sourceId = document.getElementById('gh-migrate-source').value;
@@ -223,6 +236,7 @@ async function startCloudRepoMigration() {
         if (!accepted) return;
         document.getElementById('gh-migrate-start').disabled = true;
         document.getElementById('gh-migrate-cancel').disabled = false;
+        document.getElementById('gh-migrate-close').disabled = true;
         await CloudRepoMigration.run(sourceId, targetId, text => { status.textContent = text; });
         openGithubReposScreen();
         refreshGithubReposSummary();
@@ -231,5 +245,6 @@ async function startCloudRepoMigration() {
     } finally {
         document.getElementById('gh-migrate-start').disabled = false;
         document.getElementById('gh-migrate-cancel').disabled = true;
+        document.getElementById('gh-migrate-close').disabled = false;
     }
 }

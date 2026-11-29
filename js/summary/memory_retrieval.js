@@ -132,14 +132,12 @@ async function _reconstructRawText(item, chat) {
     };
 
     const _getName = m => {
-        if (m.role === 'user') {
-            return (typeof currentChatType !== 'undefined' && currentChatType === 'private')
-                ? '我'
-                : (chat.me?.realName || '我');
-        }
-        if (typeof currentChatType !== 'undefined' && currentChatType === 'private') return chat.realName;
-        const sender = chat.members?.find(mem => mem.id === m.senderId);
-        return sender ? sender.realName : '未知成员';
+        // 检索可能是后台群聊发起的，不能拿前台正在看的会话来判断署名。
+        const isGroup = Array.isArray(chat.members);
+        if (m.role === 'user') return isGroup ? (chat.me?.realName || '我') : '我';
+        if (!isGroup) return chat.realName;
+        const sender = findGroupMemberById(chat, m.senderId);
+        return sender?.realName || sender?.groupNickname || '未知成员';
     };
 
     let msgs;

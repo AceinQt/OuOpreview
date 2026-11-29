@@ -368,6 +368,8 @@ window.init = async () => {
             // C. 关闭实际点中的遮罩；叠着其他弹窗时不能只取文档里的第一个可见层。
             const openOverlay = e.target.closest('.modal-overlay.visible, .action-sheet-overlay.visible');
             if (openOverlay && e.target === openOverlay) {
+                // 迁移中保留进度弹窗和取消入口，不能点遮罩把它藏起来。
+                if (openOverlay.id === 'cloud-repo-migration-modal' && window.CloudRepoMigration?.isBusy()) return;
                 // 通用输入/确认弹窗必须真正取消，否则等待结果的页面一直锁着按钮。
                 if (typeof AppUI !== 'undefined' && typeof AppUI.dismiss === 'function' && AppUI.dismiss(openOverlay)) return;
                 openOverlay.classList.remove('visible');
@@ -495,6 +497,17 @@ const splash = document.getElementById('app-splash-screen');
 };
 
 // --- 7. 每日自动备份逻辑 ---
+// 后台任务不能覆盖用户正在操作的通用弹窗，否则原按钮对应的 Promise 不会结束。
+async function showAutoBackupFailure() {
+    if (document.getElementById('app-global-dialog')?.classList.contains('visible')) {
+        setTimeout(showAutoBackupFailure, 500);
+        return;
+    }
+    if (await AppUI.confirm('本次云端备份未完成，可前往备份页手动重试。', '自动云端备份失败', '跳转备份页', '我知道了')) {
+        navigateTo('storage-analysis-screen');
+    }
+}
+
 async function runDailyBackupCheck() {
     // ★ V5 修复：原代码调用不存在的 createFullBackupData/GitHubService.upload，自动备份从未生效。
     //   现在直接复用手动"上传云端"的 V5 流式备份路径。
@@ -503,8 +516,7 @@ async function runDailyBackupCheck() {
     const config = GitHubService.getConfig();
     if (!config || !config.autoBackup) return;
 
-    const LAST_BACKUP_KEY = 'qchat_last_auto_backup_date';
-    const lastDate = localStorage.getItem(LAST_BACKUP_KEY);
+    const lastDate = localStorage.getItem(LAST_AUTO_BACKUP_DATE_KEY);
     const today = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }).replace(/\//g, '-');
 
     if (lastDate === today) {
@@ -516,12 +528,16 @@ async function runDailyBackupCheck() {
     setTimeout(async () => {
         try {
             await performOptimizedCloudBackup();
-            localStorage.setItem(LAST_BACKUP_KEY, today);
-            if (typeof showToast === 'function') showToast("每日自动备份完成");
-            console.log("每日自动备份成功");
         } catch (e) {
             console.error("自动备份失败:", e);
+            await showAutoBackupFailure();
+            return;
         }
+        // 上传已经成功；本机无法写入每日标记时，不要误报成云备份失败。
+        try { localStorage.setItem(LAST_AUTO_BACKUP_DATE_KEY, today); }
+        catch (e) { console.warn('记录每日自动备份日期失败:', e); }
+        if (typeof showToast === 'function') showToast("每日自动备份完成");
+        console.log("每日自动备份成功");
     }, 5000);
 }
 

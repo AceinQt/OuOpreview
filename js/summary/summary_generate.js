@@ -201,6 +201,8 @@ return {
 // ============================================================
 
 async function performGeneration(chat, start, end, type, occurredAtOverride = null) {
+    // 生成可能跨过多次等待；弹窗关闭或切到别的聊天，不能把群的草稿当成私聊兜底。
+    const isGroup    = currentChatType === 'group';
     const startIndex = start - 1;
     const endIndex   = end;
     const now        = new Date(); // ← 提到这里
@@ -222,10 +224,11 @@ async function performGeneration(chat, start, end, type, occurredAtOverride = nu
     };
 
     const _getName = m => {
-        if (m.role === 'user') return currentChatType === 'private' ? '我' : (chat.me?.realName || '我');
-        if (currentChatType === 'private') return chat.realName;
-        const sender = chat.members?.find(mem => mem.id === m.senderId);
-        return sender ? sender.realName : '未知成员';
+        if (m.role === 'user') return isGroup ? (chat.me?.realName || '我') : '我';
+        if (!isGroup) return chat.realName;
+        // 在群发言人用当前资料，退群发言人只读离开时的归档；两者都不改消息原文。
+        const sender = findGroupMemberById(chat, m.senderId);
+        return sender?.realName || sender?.groupNickname || '未知成员';
     };
 
     // ─── [v1.6] summary：先切块，再拼接带标签全文 ────────────
@@ -281,8 +284,8 @@ const rawChunks = _buildSummaryChunks(rawFiltered, chat.chunkGranularity || 10);
 
     // === 2. 提取人物设定 (区分群聊/私聊) ===
     let charName, charPersona, userName, userPersona;
-    
-    if (currentChatType === 'private') {
+    const memberProfiles = isGroup ? (chat.members || []).map(m => getGroupMemberProfile(m)) : [];
+    if (!isGroup) {
         charName    = chat.realName  || '未知角色';
         charPersona = chat.persona   || '无特定人设';
         userName    = chat.myName    || '用户';
@@ -291,7 +294,7 @@ const rawChunks = _buildSummaryChunks(rawFiltered, chat.chunkGranularity || 10);
         charName    = chat.name || '群聊';
         userName    = chat.me.realName  || '用户';
         userPersona = chat.me.persona   || '无特定人设';
-        const membersInfo = chat.members.map(m => `- ${m.realName} (昵称: ${m.groupNickname}): ${m.persona || '无'}`).join('\n');
+        const membersInfo = memberProfiles.map(m => `- ${m.realName} (昵称: ${m.groupNickname}): ${m.persona || '无'}`).join('\n');
         charPersona = `这是一个名为"${charName}"的群聊。\n成员列表：\n${membersInfo}`;
     }
     
@@ -398,7 +401,7 @@ ${outputInstruction + chunkOutputInstruction}`;
         if (isLatest) {
             nextSlots = getNextTwoSlots(new Date().getHours());
             
-            const isOffline        = (currentChatType === 'private' && chat.offlineModeEnabled);
+            const isOffline        = (!isGroup && chat.offlineModeEnabled);
             const actionPromptText = isOffline ? "做什么事" : "主动发消息";
             const now              = new Date();
             const weekDays         = ['日', '一', '二', '三', '四', '五', '六'];
@@ -408,7 +411,7 @@ ${outputInstruction + chunkOutputInstruction}`;
             let senderInstruction = '';
             let exampleFormat     = '';
             
-            if (currentChatType === 'private') {
+            if (!isGroup) {
                 senderInstruction = `私聊必须是你自己的名字（${charName}）`;
                 if (isOffline) {
                     exampleFormat = `#SECRET_CHAT_${nextSlots[0].id.toUpperCase()}_5%#\n[02:15|${charName}的动作:他在床上翻来覆去睡不着。]\n\n#SECRET_CHAT_${nextSlots[1].id.toUpperCase()}_80%#\n[07:30|${charName}的动作:他在餐厅看到你，走上前拍了拍你。]\n[07:31|${charName}的语言:居然扔下我，一个人跑出来吃早餐……！]`;
@@ -416,9 +419,9 @@ ${outputInstruction + chunkOutputInstruction}`;
                     exampleFormat = `#SECRET_CHAT_${nextSlots[0].id.toUpperCase()}_5%#\n[02:15|${charName}的消息:睡不着，你在干嘛……]\n\n#SECRET_CHAT_${nextSlots[1].id.toUpperCase()}_80%#\n[08:20|${charName}的消息:起床了吗？]\n[08:21|${charName}的语音:大懒虫快起来！]`;
                 }
             } else {
-                const m1 = (chat.members && chat.members.length > 0) ? chat.members[0].realName : '群成员A';
-                const m2 = (chat.members && chat.members.length > 1) ? chat.members[1].realName : m1;
-                senderInstruction = `群聊必须严格使用群成员的真名（当前成员名单：${(chat.members || []).map(m => m.realName).join('、')}）`;
+                const names = memberProfiles.map(m => m.realName || m.groupNickname).filter(Boolean);
+                const [m1 = '群成员A', m2 = m1] = names;
+                senderInstruction = `群聊必须严格使用群成员的真名（当前成员名单：${names.join('、')}）`;
                 exampleFormat = `#SECRET_CHAT_${nextSlots[0].id.toUpperCase()}_5%#\n[02:15|${m1}的消息:大半夜的有人没睡吗？]\n\n#SECRET_CHAT_${nextSlots[1].id.toUpperCase()}_80%#\n[07:30|${m2}的消息:早安！今天天气真好！]\n[07:32|${m1}的语音:早上好！]`;
             }
 
@@ -440,7 +443,7 @@ ${outputInstruction + chunkOutputInstruction}`;
 ${exampleFormat}`;
         }
     } else {
-        if (currentChatType === 'group') throw new Error("群聊不支持生成日记");
+        if (isGroup) throw new Error("群聊不支持生成日记");
 
         const journalDate = occurredAtOverride
     ? occurredAtOverride
@@ -509,7 +512,7 @@ const rawContent = await _fetchCompletion(_memCfg, {
     // ★ 顺风车解析
     if (type === 'summary' && isLatest) {
         let proactiveOptions = {};
-        const isOffline      = (currentChatType === 'private' && chat.offlineModeEnabled);
+        const isOffline      = (!isGroup && chat.offlineModeEnabled);
         const slotsToMatch   = [nextSlots[0].id, nextSlots[1].id];
 
         slotsToMatch.forEach(slotId => {
@@ -552,14 +555,11 @@ const rawContent = await _fetchCompletion(_memCfg, {
                     });
                 }
                 
-                // 兜底：AI 没按格式输出时整体抓取
-                if (messages.length === 0 && textBlock.length > 0) {
-                    let defaultSender = currentChatType === 'private'
-                        ? charName
-                        : ((chat.members && chat.members.length > 0) ? chat.members[0].realName : '系统');
+                // 私聊只有一个说话人，可以保留不带格式的正文。群聊缺署名就不能认领，更不能冒充首位成员。
+                if (!isGroup && messages.length === 0 && textBlock.length > 0) {
                     messages.push({
                         time:   null,
-                        sender: defaultSender,
+                        sender: charName,
                         action: isOffline ? "的动作" : "的消息",
                         text:   textBlock.replace(/^[（(]|[）)]$/g, '').trim()
                     });
@@ -684,7 +684,7 @@ const rawContent = await _fetchCompletion(_memCfg, {
         isFavorited: false
     };
 
-    if (currentChatType === 'group') {
+    if (isGroup) {
         if (type === 'summary') {
             if (!chat.memorySummaries) chat.memorySummaries = [];
             chat.memorySummaries.push(newItem);

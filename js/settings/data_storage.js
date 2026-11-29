@@ -325,6 +325,11 @@ window.refreshStorageScreen = async function() {
             window.setupBackupButtons();
         }
 
+        // 云备份记录读自本机，不依赖容量统计；统计失败也不能把备份入口留在初始状态。
+        if (typeof GitHubService !== 'undefined') {
+            GitHubService.initUI();
+        }
+
         const chartContainer = document.getElementById('storage-chart-container');
         const detailsList = document.getElementById('storage-details-list');
         const totalSizeEl = document.getElementById('storage-total-size');
@@ -338,10 +343,6 @@ window.refreshStorageScreen = async function() {
 
         renderStorageChart(chartContainer, info);
         renderStorageDetails(detailsList, info);
-        
-        if (typeof GitHubService !== 'undefined') {
-            GitHubService.initUI();
-        }
 
     } catch (e) {
         console.error("加载存储分析数据异常:", e);

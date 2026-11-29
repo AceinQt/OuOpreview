@@ -2016,6 +2016,9 @@ if (typeof dexieDB !== 'undefined') {
 // =========================================================
 
 const GH_CONFIG_KEY = 'qchat_github_config';
+// 成功时间供本机展示；每日去重只认自动备份，不能被手动上传改写。
+const LAST_CLOUD_BACKUP_KEY = 'qchat_last_cloud_backup_at';
+const LAST_AUTO_BACKUP_DATE_KEY = 'qchat_last_auto_backup_date';
 const FILE_NAME_V5 = 'qchat_backup_v5.ee';   // ★ V5：单文件 JSONL 全量备份
 const FILE_NAME_SYSTEM = 'qchat_backup_system.ee'; // 旧版分片（仅恢复回退用）
 const FILE_NAME_CHATS = 'qchat_backup_chats.ee';   // 旧版分片（仅恢复回退用）
@@ -2115,7 +2118,6 @@ const GitHubService = {
         const btnConfig = document.getElementById('btn-gh-config');
         const btnUpload = document.getElementById('btn-gh-upload');
         const btnDownload = document.getElementById('btn-gh-download');
-        const lastSync = document.getElementById('github-last-sync');
 
         GitHubService.updateUIState(!!GitHubService.getConfig());
 
@@ -2186,6 +2188,16 @@ const GitHubService = {
         const iconBg = document.getElementById('github-status-icon');
         const lastSync = document.getElementById('github-last-sync');
 
+        // 每次进入页面都重读。旧版只存了自动备份的日期，不能替它编造具体时刻。
+        let lastBackupText = '';
+        try {
+            const timestamp = Date.parse(localStorage.getItem(LAST_CLOUD_BACKUP_KEY));
+            if (!lastDate && Number.isFinite(timestamp)) lastDate = new Date(timestamp);
+            if (!lastDate) lastBackupText = localStorage.getItem(LAST_AUTO_BACKUP_DATE_KEY) || '';
+        } catch (e) { console.warn('读取上次云备份时间失败:', e); }
+        if (lastDate) lastBackupText = lastDate.toLocaleString('zh-CN', { hour12: false });
+        lastSync.innerText = lastBackupText ? `本机上次备份：${lastBackupText}` : '暂无备份记录';
+
         if (isConnected) {
             statusText.innerText = GitHubService.getConfig()?.provider === 'webdav' ? '已配置 VPS / WebDAV' : '已配置 GitHub';
             statusText.style.color = "#3A9EF6";
@@ -2193,17 +2205,12 @@ const GitHubService = {
             btnConfig.innerText = "设置";
             btnUpload.style.display = "inline-block";
             btnDownload.style.display = "inline-block";
-            if (lastDate) {
-                lastSync.style.display = "block";
-                lastSync.innerText = "上次: " + lastDate.toLocaleTimeString();
-            }
         } else {
             statusText.innerText = "未连接";
             statusText.style.color = "#888";
             iconBg.style.background = "#24292e";
             btnUpload.style.display = "none";
             btnDownload.style.display = "none";
-            lastSync.style.display = "none";
         }
     }
 };
@@ -2233,7 +2240,10 @@ async function performOptimizedCloudBackup() {
     await GitHubService.uploadBlob(new Uint8Array(await blob.arrayBuffer()), FILE_NAME_V5, config);
     console.log('[Backup] V5 云端备份上传成功');
 
-    GitHubService.updateUIState(true, new Date());
+    const completedAt = new Date();
+    try { localStorage.setItem(LAST_CLOUD_BACKUP_KEY, completedAt.toISOString()); }
+    catch (e) { console.warn('记录云备份成功时间失败:', e); }
+    GitHubService.updateUIState(!!GitHubService.getConfig(), completedAt);
     } finally { release?.(); }
 }
 

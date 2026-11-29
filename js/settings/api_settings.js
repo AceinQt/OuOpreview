@@ -114,7 +114,11 @@ const API_TAB_DEFS = {
             // Gemini 用 body，NewAPI 显式开启时用 service_tier，需要代理支持此契约。
             // 不能只看模型名就猜代理会转换或已按 Flex 计费。
             { rowId: 'api-chat-flex-row', providers: ['newapi', 'gemini'] },
-            { rowId: 'api-chat-flex-hint', providers: ['newapi', 'gemini'] }
+            { rowId: 'api-chat-flex-hint', providers: ['newapi', 'gemini'] },
+            // 联网搜索：NewAPI 发 web_search_options（需要代理支持，如 ouo-gemini-enterprise），
+            // Gemini / Vertex 原生发 google_search 工具。其他服务商没有统一写法，不显示开关。
+            { rowId: 'api-chat-websearch-row', providers: ['newapi', 'gemini', 'vertexExpress'] },
+            { rowId: 'api-chat-websearch-hint', providers: ['newapi', 'gemini', 'vertexExpress'] }
         ],
         fields: [
             { key: 'provider', kind: 'text',        blank: 'newapi', get: s => s.provider || 'newapi' },
@@ -148,6 +152,13 @@ const API_TAB_DEFS = {
             {
                 key: 'flexEnabled', id: 'flex', kind: 'check', blank: false,
                 get: s => !!s.flexEnabled
+            },
+            // 联网搜索。缺字段＝关闭：不支持联网的接口收到搜索参数可能报错，
+            // 老预设升上来不能被静默打开。只在聊天回复里生效（chat_ai_service.js 传 webSearch 选项），
+            // 实际注入在 llm_client.js 的 buildLLMRequest。
+            {
+                key: 'webSearchEnabled', id: 'websearch', kind: 'check', blank: false,
+                get: s => !!s.webSearchEnabled
             },
             {
                 key: 'temperature', id: 'temp', kind: 'range', blank: 0.8,
@@ -511,6 +522,15 @@ function _syncApiProviderFields(type) {
                 gemini: '仅支持的模型可使用 Flex，代理需确认透传。可能排队或返回 429/503，不自动降级全价；开启后请保存预设。'
             };
             hint.textContent = text[provider] || '';
+        }
+        const searchHint = document.getElementById('api-chat-websearch-hint');
+        if (searchHint) {
+            const text = {
+                newapi: '开启后聊天回复会带 web_search_options，需要代理支持联网（例如 ouo-gemini-enterprise）；不支持的接口可能忽略或报错。只影响聊天回复。',
+                gemini: '开启后聊天回复带上 Google 搜索工具（google_search），需要所选模型支持搜索 grounding，可能另外计费。只影响聊天回复。',
+                vertexExpress: '开启后聊天回复带上 Google 搜索工具（googleSearch），需要所选模型支持搜索 grounding，可能另外计费。只影响聊天回复。'
+            };
+            searchHint.textContent = text[provider] || '';
         }
     }
 }
@@ -1645,7 +1665,7 @@ async function _deleteVoicePreset() {
     let inUse = (db.characters || []).filter(c => c && c.voicePresetId === preset.id).length;
     (db.groups || []).forEach(g => {
         (g.members || []).forEach(m => {
-            if (m && !m.originalCharId && m.voicePresetId === preset.id) inUse++;
+            if (m && m.voicePresetId === preset.id && !getGroupMemberCharacter(m)) inUse++;
         });
     });
     const warn = inUse
@@ -2900,12 +2920,15 @@ function setupApiPresets() { /* no-op */ }
 window.setupApiPresets = setupApiPresets;
 
 /**
- * 供聊天侧边栏刷新 API 预设下拉框使用
+ * 供聊天侧边栏和分享补全刷新 API 预设下拉框使用；空值文案由入口决定。
  */
-window.populateChatApiPresetSelect = function (selectEl) {
+window.populateChatApiPresetSelect = function (selectEl, defaultLabel = '全局默认') {
     if (!selectEl) return;
     const presets = (db.apiPresets || []).filter(p => !p.type || p.type === 'chat');
-    selectEl.innerHTML = '<option value="">全局默认</option>';
+    selectEl.innerHTML = '';
+    const defaultOption = document.createElement('option');
+    defaultOption.value = ''; defaultOption.textContent = defaultLabel;
+    selectEl.appendChild(defaultOption);
     presets.forEach(p => {
         const opt = document.createElement('option');
         opt.value = p.name; opt.textContent = p.name;
